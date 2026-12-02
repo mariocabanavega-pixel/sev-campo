@@ -85,9 +85,13 @@ svg text{font-family:var(--font)}
 .legend{display:flex;flex-wrap:wrap;gap:12px;font-size:13px;color:var(--muted)}
 .legend span{display:inline-flex;align-items:center;gap:6px}
 textarea{font-family:var(--mono);font-size:12px;min-height:140px;white-space:pre}
+textarea[data-est],textarea[data-firma]{font-family:var(--font);font-size:14px;white-space:pre-wrap;min-height:100px}
 .modal{position:fixed;inset:0;z-index:20;background:rgba(0,0,0,.45);display:flex;align-items:flex-end;justify-content:center;
   padding:16px max(16px,env(safe-area-inset-right,0px)) calc(16px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px))}
-.modal .card{width:100%;max-width:480px;display:flex;flex-direction:column;gap:12px}
+.modal{overflow:auto}
+@media (min-width:600px){.modal{align-items:center}}
+.modal .card{width:100%;max-width:480px;display:flex;flex-direction:column;gap:12px;max-height:calc(100vh - 32px);overflow:auto}
+@supports (height:100dvh){.modal .card{max-height:calc(100dvh - 32px)}}
 .toast{position:fixed;left:50%;transform:translateX(-50%);top:calc(70px + env(safe-area-inset-top,0px));z-index:30;background:var(--ink);color:var(--bg);
   padding:10px 16px;border-radius:10px;font-size:14px;max-width:90vw}
 @media (prefers-reduced-motion:no-preference){.toast{animation:up .2s ease-out}@keyframes up{from{opacity:0;transform:translate(-50%,-8px)}}}
@@ -362,6 +366,10 @@ try{S=JSON.parse(localStorage.getItem(KEY)||'null')}catch(e){S=null}
 if(!S||!Array.isArray(S.sondeos))S=seed();
 S.opciones=Object.assign({minErr:2,maxN:5,tol:10},S.opciones||{});
 if(!S.opciones.demoCiro2){S.opciones.demoCiro2=true;if(!S.sondeos.some(x=>x.id===DEMO_CIRO2.id||x.nombre===DEMO_CIRO2.nombre))S.sondeos.push(JSON.parse(JSON.stringify(DEMO_CIRO2)))}
+/** El servicio del SGC a veces manda la palabra "Null" (o vacíos raros) en vez de un dato. Se quita para que no salga escrita en pantalla ni en el informe. */
+const nzGeo=v=>{const t=String(v==null?'':v).trim();return /^(<\s*)?(null|none|nan|n\/a|ninguno|sin dato)(\s*>)?$/i.test(t)?'':t};
+function limpiaGeo(g){if(g&&typeof g==='object')for(const k of ['sym','desc','edad','form','muni'])if(g[k]!==undefined&&g[k]!==null)g[k]=nzGeo(g[k]);return g}
+for(const s of S.sondeos){if(s.geoSGC)limpiaGeo(s.geoSGC)}
 for(const s of S.sondeos){if(s.alt===undefined)s.alt=/San Fernando/.test(s.nombre)?19:null;if(s.x===undefined)s.x=null;if(s.linea===undefined)s.linea='';s.filas=s.filas.map(fila)}
 let saveT=null,avisoGuardar=false;
 function guardarYa(){try{S.opciones.ver=(S.opciones.ver||0)+1;localStorage.setItem(KEY,JSON.stringify(S));return true}catch(e){if(!avisoGuardar){avisoGuardar=true;toast('Este visor no deja guardar. Abre el archivo en Chrome, Edge o Firefox.')}return false}}
@@ -377,6 +385,8 @@ window.sevBack=function(){
   if($('#layer').innerHTML){window._arch?cerrarArch():closeModal();return true}
   if(V.view==='medida'){go({view:'sondeo',tab:'medidas'});return true}
   if(V.view==='importar'){go(V.impTarget?{view:'sondeo',tab:'archivos'}:{view:'lista'});return true}
+  if(V.view==='nsitio'){go({view:'lista'});return true}
+  if(V.view==='editar'&&V.desdeSitio){go({view:'nsitio',desdeSitio:false,nuevo:false});return true}
   if(V.view==='editar'){go({view:V.nuevo||V.volverLista?'lista':'sondeo',volverLista:false});return true}
   if(V.view==='zonas'){if(V.zonaEd)go({zonaEd:null});else go(V.desdeSondeo&&cur()?{view:'sondeo',tab:'sitio'}:{view:'lista'});return true}
   if(V.view==='pasos'){go({view:'estudio'});return true}
@@ -407,7 +417,8 @@ function vLista(){
     <div class="meta">${esc(s.lugar||'Sin lugar')} · ${esc(s.fecha||'')}</div></div>
     <div class="val">${n}/${s.filas.length}</div></button>`}).join('');
   return barra('SEV Campo','Sondeos eléctricos verticales',false,`<button class="btn ghost" style="min-height:40px;padding:8px 12px" data-a="editLista">${ed?'Listo':'Editar lista'}</button>`)+`<main>
-  ${ayuda(`<ol><li><b>Nuevo sondeo</b>: lo creas vacío y anotas las lecturas en el campo.</li>
+  ${ayuda(`<ol><li><b>Nuevo sitio</b>: pones primero las coordenadas (o tu ubicación con el GPS del celular); la app trae sola el municipio, la altitud, la geología y la zona para trabajar sin señal, y después creas el sondeo ahí con todo eso.</li>
+  <li><b>Nuevo sondeo vacío</b>: lo creas sin sitio y anotas las lecturas en el campo; las coordenadas las pones después en su pestaña <b>Sitio</b>.</li>
   <li><b>Importar</b>: traes las lecturas desde un archivo TXT o CSV (hay una plantilla), o un respaldo de otro aparato.</li>
   <li>Toca un sondeo para anotar medidas, ver la curva, calcular las <b>capas</b> y exportar a <b>PDF</b>, Excel o IPI2Win.</li>
   <li><b>Perfil 2D</b>: junta los SEV de una misma línea (L1, L2…) y dibuja la sección: columnas de capas y el corte interpolado, con informe PDF.</li>
@@ -419,7 +430,9 @@ function vLista(){
   <p>Todo se guarda solo en este aparato, sin internet. Para la explicación completa de todo, abre la <b>Guía de uso</b>.</p>`)}
   ${S.opciones.guiaVista?'':`<div class="note info" style="display:flex;flex-direction:column;gap:8px"><b>👋 ¿Primera vez con SEV Campo?</b><span>La <b>Guía de uso</b> explica paso a paso cómo crear un sondeo, anotar las medidas, calcular las capas y sacar el informe.</span><div class="row"><button class="btn primary" data-a="guia">Abrir la guía</button><button class="btn" data-a="guiaVista">Ya la conozco</button></div></div>`}
   ${bannerRespaldo()}
-  <button class="btn primary" data-a="nuevo">+ Nuevo sondeo</button>
+  <button class="btn primary" data-a="nsitio">📍 Nuevo sitio (empezar por las coordenadas)</button>
+  ${S.sitioTmp&&tieneXY(S.sitioTmp)?`<div class="small muted" style="margin-top:-6px">Sitio en curso: ${esc(sitioTexto(S.sitioTmp)||((+S.sitioTmp.lat).toFixed(5)+', '+(+S.sitioTmp.lon).toFixed(5)))}</div>`:''}
+  <button class="btn" data-a="nuevo">+ Nuevo sondeo vacío</button>
   <div class="row"><button class="btn" data-a="importar">Importar</button><button class="btn" data-a="perfil">Perfil 2D</button><button class="btn" data-a="respaldo">💾 Respaldo</button></div>
   ${lineaRespaldo()}
   <div class="row"><button class="btn" data-a="zonasLista">Tablas de materiales por zona</button><button class="btn" data-a="calib">Mi tabla de resistividades</button></div>
@@ -430,8 +443,9 @@ function vLista(){
 
 /* ---------- crear / editar ---------- */
 function vEditar(){
-  const s=V.nuevo?{nombre:'',lugar:'',fecha:today(),modo:'iv',alt:null,x:null,notas:''}:cur();
-  return barra(V.nuevo?'Nuevo sondeo':'Datos del sondeo','',true)+`<main>
+  const T=V.nuevo&&V.desdeSitio?sitioTmp():null,s=V.nuevo?{nombre:'',lugar:T?sitioTexto(T):'',fecha:today(),modo:(S.sondeos[0]&&S.sondeos[0].modo)||'iv',alt:T?T.alt:null,altAuto:T?T.altAuto:false,x:null,notas:''}:cur();
+  return barra(V.nuevo?'Nuevo sondeo':'Datos del sondeo',T?'En '+(sitioTexto(T)||'el sitio elegido'):'',true)+`<main>
+  ${T?'<div class="note info small">El sondeo se crea con las coordenadas, el municipio, la altitud y la geología del sitio que cargaste.</div>':''}
   ${ayuda(`<ul><li><b>Qué vas a anotar</b> define las casillas de cada medida: con tu aparato casero anotas I, ΔV 1 y ΔV 2; con un equipo como el Syscal anotas la resistencia R; o escribes la ρa si ya la tienes calculada.</li>
   <li><b>Distancias</b>: la plantilla con empalmes (1 a 150 m) es la recomendada; luego puedes cambiar AB/2 y MN en cada medida.</li>
   <li><b>Altitud</b> (m s.n.m.) del centro del sondeo. Sirve para la columna Alt de las capas, igual que en IPI2Win (si la dejas vacía, Alt se muestra como profundidad negativa) y para el cálculo con la altura de los electrodos A y B, si el terreno no es plano.</li>
@@ -446,7 +460,7 @@ function vEditar(){
   <label class="f">Qué vas a anotar<select id="edModo">${Object.entries(MODOS).map(([k,v])=>`<option value="${k}"${s.modo===k?' selected':''}>${v}</option>`).join('')}</select></label>
   ${V.nuevo?`<label class="f">Distancias AB/2 y MN<select id="edTpl"><option value="empalmes">De 1 a 150 m, con empalmes (19 medidas)</option>
     <option value="cada10">Cada 10 m, de 10 a 180 m, MN 10 m (18 medidas)</option><option value="vacia">Vacío, las agrego yo</option></select></label>`:''}
-  ${tieneXY(s)?`<div class="note info small" style="display:flex;flex-direction:column;gap:6px">Altitud desde las coordenadas (necesita internet; es aproximada, de un modelo de terreno de unos 30 m). Se envían las coordenadas a un servicio externo de elevación (Open-Meteo).<button type="button" class="btn sm" data-a="altAuto">📡 Traer altitud con las coordenadas</button></div>`:''}
+  ${!T&&tieneXY(s)?`<div class="note info small" style="display:flex;flex-direction:column;gap:6px">Altitud desde las coordenadas (necesita internet; es aproximada, de un modelo de terreno de unos 30 m). Se envían las coordenadas a un servicio externo de elevación (Open-Meteo).<button type="button" class="btn sm" data-a="altAuto">📡 Traer altitud con las coordenadas</button></div>`:''}
   <div class="grid2"><label class="f">Altitud (m s.n.m.)${s.altAuto?' · aproximada':''}<input id="edAlt" inputmode="decimal" value="${fmtg(s.alt)}" placeholder="Opcional"></label>
   <label class="f">Posición X en el perfil (m)<input id="edX" inputmode="decimal" value="${fmtg(s.x)}" placeholder="Opcional"></label></div>
   <label class="f">Línea del perfil<input id="edLinea" value="${esc(s.linea||'')}" placeholder="Ej: L1 (opcional: para el Perfil 2D)"></label>
@@ -463,7 +477,9 @@ function guardarEd(){
   const base={nombre:g('edNombre'),lugar:g('edLugar'),fecha:g('edFecha'),modo:g('edModo')||'iv',alt:num(g('edAlt')),x:num(g('edX')),linea:(g('edLinea')||'').trim(),arreglo:g('edArreglo')||'schlum',elec:g('edElec')||'acero',distB:num(g('edDistB')),notas:g('edNotas')};
   if(V.nuevo){const tpl=TPL[g('edTpl')]||[];
     const s=Object.assign({id:uid(),filas:tpl.map(([ab,mn])=>fila({ab,mn}))},base);
-    S.sondeos.unshift(s);saveNow();go({view:'sondeo',sid:s.id,tab:'medidas',nuevo:false});toast('Sondeo creado')}
+    if(V.desdeSitio&&S.sitioTmp){const T=S.sitioTmp;for(const k of SITIO_CAMPOS){if(k==='alt'||k==='altAuto'||k==='altXY')continue;if(T[k]!==undefined&&T[k]!==null)s[k]=JSON.parse(JSON.stringify(T[k]))}
+      if(base.alt!=null&&num(base.alt)===num(T.alt)&&T.altAuto){s.altAuto=true;s.altXY=T.altXY}}
+    S.sondeos.unshift(s);saveNow();go({view:'sondeo',sid:s.id,tab:'medidas',nuevo:false,desdeSitio:false});toast('Sondeo creado')}
   else{const s=cur(),prevAlt=s.alt;Object.assign(s,base);if(num(s.alt)!==num(prevAlt))s.altAuto=false;s.ejemplo=false;saveNow();go({view:V.volverLista?'lista':'sondeo',volverLista:false});toast('Datos guardados')}}
 
 /* ---------- sondeo ---------- */
@@ -1295,7 +1311,7 @@ function vGuia(){
    <li>En el celular, los archivos quedan en la carpeta <b>Descargas</b>.</li></ul>`),
   CAP('imp','10. Importar datos',`<ul><li><b>Importar</b> (pantalla principal) trae sondeos de un archivo de texto o CSV. Toca <b>Plantilla</b> para ver el formato: AB/2, MN y la lectura (R, I y ΔV, o ρa), y arriba datos como Sondeo, Lugar, Línea o Posición X.</li>
    <li>También lee el archivo que baja la <b>página del equipo digital</b> y los <b>respaldos</b> de la app.</li>
-   <li><b>Zona geológica (SGC):</b> la app trae la geología de la región Caribe, sin internet (se ve en la pestaña <b>Sitio</b> de cada sondeo, según el departamento o las coordenadas). Para otras zonas, carga aquí el <b>paquete de zona</b> que te preparan: queda adentro para siempre. Cárgalo antes de viajar y no quedas varado sin señal.</li>
+   <li><b>Geología sin señal:</b> la app trae un resumen de la geología y el agua de cada departamento del país. Además, al poner las coordenadas con señal, guarda sola la geología del SGC de unos 20 km a la redonda (<b>zona para viajar</b>): en el campo, sin señal, la app saca de ahí la roca de cualquier punto cercano. Para una zona más grande, usa <b>Zona grande (50 km)</b> en la pestaña <b>Sitio</b>. El <b>paquete de zona</b> (archivo) sigue sirviendo si alguien te prepara uno.</li>
    <li><b>Estudios de referencia</b>: el botón agrega sondeos de informes reales de la región (San Fernando, Clínica Avidavi, Río Piedras, La Mikera, Isabelita) para practicar y comparar. No repite los que ya estén.</li></ul>${IR('importar','Abrir Importar')}`),
   CAP('semi','11. Semi-Schlumberger (cuando no hay espacio)',`<ul><li>Sirve cuando no puedes abrir la línea hacia un lado (una vía, un río, un lindero).</li>
    <li><b>B</b> se lleva <b>muy lejos</b>, al menos 5 a 10 veces el A más abierto, y se deja fijo. Solo se mueve <b>A</b>; M y N quedan en el centro.</li>
@@ -1373,11 +1389,14 @@ const coordTexto=s=>tieneXY(s)?`${gms(s.lat,'N','S')}, ${gms(s.lon,'E','O')}`:''
 function distM(a,b){return distKm(a.lat,a.lon,b.lat,b.lon)*1000}
 function cardCoords(s){const ok=tieneXY(s);
   return`<section class="card" style="display:flex;flex-direction:column;gap:10px"><b>📍 Coordenadas del centro del sondeo</b>
-   <p class="small muted" style="margin:0">Toma las coordenadas del centro del sondeo (la estaca entre M y N) con Google Maps o con una app de GPS del celular, y escríbelas o pégalas aquí. En Google Maps: deja el dedo apretado sobre el punto y copia los dos números que aparecen.</p>
+   <p class="small muted" style="margin:0">Toca <b>Usar mi ubicación</b> parado en la estaca del centro (entre M y N), o pega las coordenadas de Google Maps (deja el dedo apretado sobre el punto y copia los dos números). Con señal, la app trae sola el municipio, la altitud, la geología y la imagen satelital.</p>
    <div class="grid2"><label class="f">Latitud (decimal)<input inputmode="decimal" data-gps="lat" value="${ok?(+s.lat).toFixed(6):''}" placeholder="Ej: 11.089083"></label>
    <label class="f">Longitud (decimal)<input inputmode="decimal" data-gps="lon" value="${ok?(+s.lon).toFixed(6):''}" placeholder="Ej: -74.213306"></label></div>
    <label class="f">O pega las coordenadas juntas<input data-gps="pegar" placeholder="11.089083, -74.213306  ó  11°05'20.7&quot;N 74°12'47.8&quot;W"></label>
-   ${(s.depto||s.municipio)?`<div class="small"><b>Sitio:</b> ${esc([s.municipio,s.depto].filter(Boolean).join(', '))}</div>`:''}
+   <button class="btn" data-a="gpsAqui" ${V.gpsBuscando?'disabled':''}>${V.gpsBuscando?'Buscando la ubicación…':'📡 Usar mi ubicación (GPS del celular)'}</button>
+   ${(s.depto||s.municipio)?`<div class="small"><b>Sitio:</b> ${esc([s.municipio,s.depto].filter(Boolean).join(', '))}${s.muniAuto==='cerca'?' <span class="muted">(municipio por la cabecera más cercana)</span>':''}</div>`:''}
+   ${s.prec?`<div class="small muted">Precisión del GPS: unos ${esc(String(s.prec))} m</div>`:''}
+   ${lineaAuto(s)}
    ${ok?`<div class="small">${coordTexto(s)}</div>
    <div class="row"><a class="btn" href="https://www.google.com/maps?q=${(+s.lat).toFixed(6)},${(+s.lon).toFixed(6)}" target="_blank" rel="noopener">Ver en Google Maps</a><button class="btn danger" data-a="gpsBorrar">Borrar coordenadas</button></div>`:''}</section>`}
 /** Perfil: posiciones X a partir de las coordenadas (proyección sobre la recta entre los dos SEV más alejados). */
@@ -1392,12 +1411,12 @@ function cardXcoords(lin){if(lin==null)return'';const r=xDesdeCoords(lin);if(!r)
    <p class="small muted" style="margin:0">El GPS del celular tiene un error de 3 a 10 m. Si mediste las distancias con cinta, esas son más exactas.</p>
    <button class="btn" data-a="gpsAplicarX" data-lin="${esc(lin)}">Usar estas posiciones X</button></section>`}
 document.addEventListener('click',e=>{const t=e.target.closest('[data-a]');if(!t)return;const a=t.dataset.a,s=cur();
-  if(a==='gpsBorrar'&&s){s.lat=s.lon=s.prec=null;s.gpsFecha='';saveNow();render();return}
+  if(a==='gpsBorrar'){const q=sitioActual();if(q){q.lat=q.lon=q.prec=null;q.gpsFecha='';saveNow();render()}return}
   if(a==='gpsAplicarX'){const r=xDesdeCoords(t.dataset.lin);if(!r)return;const x0=r[0].x;for(const o of r)o.s.x=Math.round(o.x-x0);saveNow();render();toast('Posiciones X actualizadas con las coordenadas')}});
-document.addEventListener('change',e=>{const t=e.target,s=cur();if(!s||!t.dataset||!t.dataset.gps)return;const k=t.dataset.gps;
+document.addEventListener('change',e=>{const t=e.target;if(!t.dataset||!t.dataset.gps)return;const s=sitioActual();if(!s)return;const k=t.dataset.gps;
   if(k==='pegar'){const c=leerCoords(t.value);if(!c){toast('No entendí esas coordenadas. Ejemplo: 11.089083, -74.213306');return}s.lat=c.lat;s.lon=c.lon;s.prec=null;s.gpsFecha='';}
   else{const v=t.value.trim()===''?null:num(t.value);if(v!=null&&(k==='lat'?Math.abs(v)>90:Math.abs(v)>180)){toast('Ese número no es una coordenada válida');render();return}s[k]=v}
-  autoSitio(s);saveNow();render()});
+  saveNow();render();if(tieneXY(s))cargarSitioAuto(s)});
 
 /* ---------- informe completo del estudio: fotos, sugerencias, varios SEV ---------- */
 if(!S.informes||typeof S.informes!=='object')S.informes={};
@@ -1412,8 +1431,8 @@ const FDB={mem:new Map(),db:null,
   async get(id){if(this.mem.has(id))return this.mem.get(id);try{return await this.tx('readonly',st=>st.get(id))}catch(e){return null}},
   async del(id){this.mem.delete(id);try{await this.tx('readwrite',st=>st.delete(id))}catch(e){}}};
 const FOTOS_SUG=[
-  {k:'sat',t:'Imagen satelital del sitio',h:'Haz una captura de pantalla de Google Earth o Google Maps (vista satélite) donde se vea el predio y elígela de la galería. Después toca <b>Marcar los SEV</b> para dibujar dónde quedó cada línea.',cam:false},
-  {k:'geo',t:'Mapa geológico',h:'Captura del Geoportal del SGC (o de la plancha geológica) con la zona del estudio.',cam:false},
+  {k:'sat',t:'Imagen satelital del sitio',h:'Con señal se pone sola con las coordenadas de los sondeos: una vista limpia y otra con los SEV marcados. Si prefieres una captura de Google Earth, elígela con Galería y toca <b>Marcar los SEV</b>.',cam:false},
+  {k:'geo',t:'Mapa geológico',h:'Se pone solo con las coordenadas (recorte del mapa del SGC). Si quieres, agrega otra captura del Geoportal o de la plancha.',cam:false},
   {k:'sitio',t:'Vista general del sitio',h:'Desde un punto alto, que se vea el terreno donde se hizo el sondeo.',cam:true},
   {k:'tendido',t:'Tendido de la línea',h:'Cables y electrodos extendidos a lo largo de la línea.',cam:true},
   {k:'electrodo',t:'Electrodo clavado',h:'Un electrodo A o B clavado y conectado.',cam:true},
@@ -1441,7 +1460,7 @@ function abrirEstudio(s){const k=claveEst(s);
   V.est=k;go({view:'estudio'})}
 function sitioDe(sevs){const s=sevs[0]||{};return[s.municipio,s.depto].filter(Boolean).join(', ')}
 function introAuto(E,sevs){const F=S.opciones.firma,n=sevs.length,sit=sitioDe(sevs);
-  return `${F.empresa?F.empresa+' realizó':'Se realizaron'} ${n===1?'un sondeo eléctrico vertical (SEV)':n+' sondeos eléctricos verticales (SEV)'} el ${fechaLarga(E.fecha)} en ${E.titulo||'el sitio'}${sit?', '+sit:''}${E.cliente?', a solicitud de '+E.cliente:''}. El objetivo es conocer cómo cambian las capas del subsuelo con la profundidad, a partir de su resistividad eléctrica, para evaluar la posibilidad de captar agua subterránea y orientar el sitio y la profundidad de una perforación.`+(objetivoTexto(E)?' '+objetivoTexto(E):'')}
+  return `${F.empresa?F.empresa+' realizó':(n===1?'Se realizó':'Se realizaron')} ${n===1?'un sondeo eléctrico vertical (SEV)':n+' sondeos eléctricos verticales (SEV)'} el ${fechaLarga(E.fecha)} en ${E.titulo||'el sitio'}${sit?', '+sit:''}${E.cliente?', a solicitud de '+E.cliente:''}. El objetivo es conocer cómo cambian las capas del subsuelo con la profundidad, a partir de su resistividad eléctrica, para evaluar la posibilidad de captar agua subterránea y orientar el sitio y la profundidad de una perforación.`+(objetivoTexto(E)?' '+objetivoTexto(E):'')}
 
 /* ---- sugerencias automáticas a partir de los modelos ---- */
 function capasSEV(s){const M=s.modelo;if(!M)return null;const z=espesores(M),d=datosInv(s);if(!d.length)return null;
@@ -1469,12 +1488,12 @@ function valoracionSevs(sevs){const C=sevs.map(capasSEV).filter(Boolean);for(con
   return C.map(c=>{const mal=c.rms>10||c.n<8;let v;
     if(!c.P)v='Sin zona clara';else if(c===cand[0])v=mal?'Mejor, pero repetir':'Recomendado';else v=mal?'Repetir':'Alternativa';
     return{c,v}})}
-function sugerencias(sevs,E){const C=sevs.map(capasSEV).filter(Boolean),F=S.opciones.firma,concl=[],recom=[];
+function sugerencias(sevs,E){const C=sevs.map(capasSEV).filter(Boolean),F=S.opciones.firma,concl=[],recom=[],K=geoContexto(sevs),hG=K&&K.h;
   if(!C.length)return{concl:'Ningún sondeo tiene todavía modelo de capas. Calcula las capas (pestaña Capas) y vuelve a generar las sugerencias.',recom:''};
   const ab=Math.max(...C.map(c=>c.abmax)),arr=sevs.some(s=>typeof esSemi==='function'&&esSemi(s))?'semi-Schlumberger':'Schlumberger';
   concl.push(`Se ${C.length===1?'interpretó un sondeo':'interpretaron '+C.length+' sondeos'} con arreglo ${arr} y aperturas AB/2 de hasta ${fmtg(ab)} m; con esas aperturas el subsuelo se puede interpretar hasta unos ${fmt(ab/2,0)} m de profundidad. Más abajo, el sondeo no da información confiable.`);
   for(const c of C){const P=paquete(c);c.P=P;
-    const capas=c.L.map(l=>`${l.bot===Infinity?'desde '+m1(l.top)+' m':m1(l.top)+'–'+m1(l.bot)+' m'}: ${m1(l.r)} Ω·m (${l.top>=c.zmax?'por debajo de la profundidad confiable':c.cal?l.mat:DESC_CL[l.cl]})`).join('; ');
+    const capas=c.L.map(l=>`${l.bot===Infinity?'desde '+m1(l.top)+' m':m1(l.top)+'–'+m1(l.bot)+' m'}: ${m1(l.r)} Ω·m (${l.top>=c.zmax?'por debajo de la profundidad confiable':c.cal?l.mat:descGeo(l.cl,hG)})`).join('; ');
     const cal=c.rms<5?'buen ajuste':c.rms<=10?'ajuste aceptable':'ajuste pobre: los resultados deben tomarse con reserva';
     let t=`${c.s.nombre}: modelo de ${c.L.length} capas, con error de ${fmt(c.rms,1)} % (${cal}). ${capas}.`;
     if(P){const zl=c.abmax*2/3,verBase=isFinite(P.botReal)&&P.botReal<=zl;t+=` La zona de mayor interés para agua va desde ${m1(P.top)} m hasta ${verBase?m1(P.botReal)+' m':'más de '+fmt(c.zmax,0)+' m (el sondeo no alcanza a ver con claridad su base)'}.`}
@@ -1485,6 +1504,7 @@ function sugerencias(sevs,E){const C=sevs.map(capasSEV).filter(Boolean),F=S.opci
     {const mal=c.rms>10||c.n<8;t+=!P?' Consejo: con este sondeo no se recomienda perforar.':mal?' Consejo: repetirlo, con más medidas o mejor ajuste, antes de decidir.':' Consejo: sirve para ubicar el pozo.'}
     concl.push(t)}
   const cand=C.filter(c=>c.P).sort((a,b)=>b.P.esp-a.P.esp||a.rms-b.rms),b=cand[0];
+  for(const t of conclGeo(K,C,b))concl.splice(concl.length,0,t);
   if(C.length>1&&b)concl.push(`El sondeo con mejor perspectiva es el ${b.s.nombre}, que muestra el paquete favorable más espeso (unos ${fmt(b.P.esp,0)} m dentro de lo interpretable).`);
   concl.push('Las resistividades indican materiales probables, no seguros: un mismo valor puede corresponder a materiales distintos según la humedad y la salinidad del agua. Solo la perforación confirma lo que hay.');
   {const pz=E&&pozosTexto(E);if(pz)concl.push(pz+' Conviene comparar la profundidad del agua de los sondeos con la de estos pozos: si concuerdan, la interpretación es más confiable.')}
@@ -1498,7 +1518,8 @@ function sugerencias(sevs,E){const C=sevs.map(capasSEV).filter(Boolean),F=S.opci
     if(abierto||(sigue&&!roc))recom.push(`El material favorable para agua parece seguir por debajo de ${fmt(Math.min(prof,zlim),0)} m. Si al perforar sigue saliendo arena o grava con agua, se puede bajar un poco más; para saber con certeza hasta dónde llega, antes conviene un SEV más largo en el mismo sitio (AB/2 de al menos ${Math.ceil((prof+10)/10)*10} m).`);
     {const op=E&&E.objetivo&&num(E.objetivo.prof);if(op){if(op>b.abmax*2/3)recom.push(`Querías explorar hasta ${fmtg(op)} m, pero estos sondeos solo ven con seguridad hasta unos ${fmt(b.abmax/2,0)}–${fmt(b.abmax*2/3,0)} m. Para llegar a ${fmtg(op)} m con confianza haría falta un SEV más largo (AB/2 de ${abMaxParaProf(op)[0]} a ${abMaxParaProf(op)[1]} m).`)}}
     if(b.P.top<=6)recom.push(`Segunda opción: en el sitio del ${b.s.nombre} se puede abrir un aljibe (pozo excavado ancho, de 1,5 a 3 m de diámetro) hasta la zona con agua, que aquí empieza alrededor de los ${m1(b.P.top)} m. El aljibe junta el agua que entra despacio por las paredes y el fondo; conviene cuando el agua está somera y el caudal puede ser bajo, como en este caso.`);
-    recom.push('Durante la perforación, tomar una muestra del material cada metro y anotar a qué profundidad aparece el agua. Ranurar la tubería solo frente a las capas de arena o grava con agua, y poner filtro de grava.');
+    recom.push(hG&&(hG.k==='cristalina'||hG.k==='volcanica'||hG.k==='carbonatada')?'Durante la perforación, tomar una muestra del material cada metro y anotar a qué profundidad aparece el agua y las fracturas.':'Durante la perforación, tomar una muestra del material cada metro y anotar a qué profundidad aparece el agua. Ranurar la tubería solo frente a las capas de arena o grava con agua, y poner filtro de grava.');
+    for(const t of recomGeo(K,b))recom.push(t);
     if(cand.length>1)recom.push(`Como otra opción de sitio queda el ${cand[1].s.nombre}.`)}
   else recom.push('Con estos resultados no se recomienda perforar todavía. Conviene hacer SEV adicionales en otros puntos del predio (zonas bajas, cerca de cauces o de pozos que tengan agua) y con aperturas mayores.');
   if(C.some(c=>c.L.some(l=>l.cl==='salobre'&&l.top>1.5)))recom.push('Si el pozo atraviesa capas muy conductoras (posible agua salobre), aislarlas con sello de cemento o bentonita y no ranurar la tubería frente a ellas.');
@@ -1514,7 +1535,7 @@ function sugerencias(sevs,E){const C=sevs.map(capasSEV).filter(Boolean),F=S.opci
 function vEstudio(){const E=estActual();if(!E)return barra('Informe del estudio','',true)+'<main><p>No se encontró el estudio.</p></main>';
   if(!E.tituloMan){const nt=tituloEst(E);if(nt!==E.titulo)E.titulo=nt}
   if(E.linea)autoRumbos(E.linea);
-  const F=S.opciones.firma,sevs=sevsDe(E),faltan=E.fotos.filter(f=>!FOTO_URL[f.id]);if(faltan.length)cargarFotos(faltan);
+  const F=S.opciones.firma,sevs=sevsDe(E),faltan=E.fotos.filter(f=>!FOTO_URL[f.id]);if(faltan.length)cargarFotos(faltan);satAlMostrar(E,V.est);
   const inp=(k,t,ph='',src='est')=>`<label class="f">${t}<input data-${src}="${k}" value="${esc((src==='est'?E:F)[k]||'')}" placeholder="${esc(ph)}"></label>`;
   const help=ayuda(`<ol><li>Elige los <b>sondeos</b> que entran en el informe (los de una misma línea ya vienen marcados). Lo que marques aquí es lo que sale en el informe, en la portada y en las páginas de adentro.</li>
     <li><b>Nombre del proyecto</b>: si no lo escribes, la app lo arma con los sondeos marcados (si son del mismo lugar usa ese lugar; si no, junta sus nombres) y se actualiza al cambiar las casillas. Si lo escribes tú, la app respeta tu texto; bórralo para volver al automático.</li>
@@ -1552,8 +1573,10 @@ function vEstudio(){const E=estActual();if(!E)return barra('Informe del estudio'
   </section>
   <section class="card" style="display:flex;flex-direction:column;gap:12px"><b>3. Fotos</b>
     <p class="small muted" style="margin:0">Cada casilla es una foto que el informe necesita. Con <b>📷 Tomar</b> se abre la cámara; con <b>🖼 Galería</b> eliges una que ya tengas (o una captura de pantalla).</p>
-    ${FOTOS_SUG.map(c=>{const fs=E.fotos.filter(f=>f.cat===c.k);return`<div style="display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--line,#dde3df);padding-top:8px">
-      <div><b class="small">${fs.length?'✅':'⬜'} ${c.t}</b><div class="small muted">${c.h}</div></div>
+    ${FOTOS_SUG.map(c=>{const fs=E.fotos.filter(f=>f.cat===c.k),gA=c.k==='geo'?(sevs.map(x=>x.geoSGC).find(g=>g&&g.img&&g.img.indexOf('data:')===0)):null;return`<div style="display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--line,#dde3df);padding-top:8px">
+      <div><b class="small">${fs.length||gA?'✅':'⬜'} ${c.t}</b><div class="small muted">${c.h}</div></div>
+      ${gA?`<div style="display:flex;gap:8px;align-items:flex-start"><img src="${gA.img}" alt="" style="width:92px;height:92px;object-fit:cover;border-radius:8px;flex:none"><div class="small muted">Mapa del SGC traído solo con las coordenadas${gA.sym?' (unidad '+esc(gA.sym)+')':''}. Ya sale en el informe, en «Contexto geológico». Si quieres, agrega otra captura con Galería.</div></div>`:''}
+      ${c.k==='sat'&&V.satCargando?'<div class="note info small">⏳ Trayendo la imagen satelital…</div>':''}
       ${fs.map(f=>`<div style="display:flex;gap:8px;align-items:flex-start">${FOTO_URL[f.id]?`<img src="${FOTO_URL[f.id]}" alt="" style="width:92px;height:92px;object-fit:cover;border-radius:8px;flex:none">`:'<div style="width:92px;height:92px;border-radius:8px;background:#ccc;flex:none"></div>'}
         <div style="display:flex;flex-direction:column;gap:6px;flex:1;min-width:0"><input data-fdesc="${f.id}" value="${esc(f.desc||'')}" placeholder="Descripción para el informe">
         <div class="row" style="gap:6px">${c.k==='sat'?`<button class="btn" data-a="fotoMarcar" data-fid="${f.id}">✏️ Marcar los SEV${f.marcas&&f.marcas.length?' ('+f.marcas.length+')':''}</button>`:''}<button class="btn danger" data-a="fotoDel" data-fid="${f.id}">Quitar</button></div></div></div>`).join('')}
@@ -1595,7 +1618,7 @@ function dibujarMarcas(g,W,H,marcas,sevs,leyenda){const lw=Math.max(2,Math.max(W
 async function marcarSat(fid){const E=estActual(),f=E.fotos.find(x=>x.id===fid),rec=await FDB.get(fid);if(!f||!rec){toast('No se encontró la imagen');return}
   const sevs=sevsDe(E),img=new Image();await new Promise(ok=>{img.onload=ok;img.src=rec.data});
   let marcas=clone(f.marcas||[]),act=(sevs[0]||{}).id;
-  $('#layer').innerHTML=`<div class="modal" style="align-items:flex-start;overflow:auto"><div class="card" role="dialog" aria-modal="true" style="max-width:960px;width:100%;display:flex;flex-direction:column;gap:8px">
+  $('#layer').innerHTML=`<div class="modal" style="align-items:flex-start;overflow:auto"><div class="card" role="dialog" aria-modal="true" style="max-width:960px;width:100%;display:flex;flex-direction:column;gap:8px;max-height:none;overflow:visible">
     <b>Marca cada SEV en la imagen</b><div class="small">Elige el SEV y toca la imagen en un extremo de la línea (A) y luego en el otro (B). Si tocas una sola vez, queda marcado el centro.</div>
     <div class="row" id="mkChips" style="gap:6px;flex-wrap:wrap"></div><canvas id="mkCv" style="width:100%;height:auto;touch-action:none;border-radius:8px;background:#000"></canvas>
     <div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn" id="mkUndo">Borrar este SEV</button><button class="btn" id="mkCancel">Cancelar</button><button class="btn primary" id="mkOk">Guardar marcas</button></div></div></div>`;
@@ -1690,9 +1713,12 @@ function tGeo(s){const xy=tieneXY(s),porXY=xy?geoBuscar(+s.lat,+s.lon):null;
   let z=porXY,modo=porXY?'coord':'';
   if(!z&&porDep.length){z=porDep.sort((a,b)=>areaBox(a.bbox)-areaBox(b.bbox))[0];modo='dep'}
   const otras=porDep.filter(x=>x!==z);
-  const head=`<section class="card" style="display:flex;flex-direction:column;gap:10px"><b>🪨 Geología del sitio (Servicio Geológico, sin internet)</b>`;
-  if(!z){return head+`<div class="note info small">Todavía no tengo cargada la geología de esta zona${dep?' ('+esc(dep)+')':''}. La app trae la región Caribe; para otras zonas, pide el <b>paquete de zona</b> y cárgalo en <b>Importar</b> antes de viajar.</div>
-    ${xy?'':'<p class="small muted" style="margin:0">Escribe el departamento (arriba) o las coordenadas para ubicar la geología.</p>'}</section>`}
+  const head=`<section class="card" style="display:flex;flex-direction:column;gap:10px"><b>🪨 Geología de la región (sin internet)</b>`;
+  if(!z){const gd=GEO_DEPTOS[dep];if(!gd)return head+`<p class="small muted" style="margin:0">Pon las coordenadas (o elige el departamento) para ver la geología de la región.</p></section>`;
+    return head+`<div class="small"><b>${esc(dep)}</b> <span class="muted">(resumen regional del departamento)</span></div>
+     <div><b class="small">Geología:</b> <span class="small">${esc(gd.geo)}</span></div>
+     <div><b class="small">Agua subterránea:</b> <span class="small">${esc(gd.agua)}</span></div>
+     <div class="small muted">Fuente: resumen orientativo con el Mapa Geológico de Colombia (SGC) y el Estudio Nacional del Agua (IDEAM). La roca exacta del punto está en el recuadro del SGC.</div></section>`}
   const im=imgGeo(z);
   return head+`<div class="small"><b>${esc(z.n)}</b>${z.pl?` · Plancha ${esc(z.pl)}`:''} ${modo==='coord'?'<span class="muted">(ubicada por tus coordenadas)</span>':'<span class="muted">(por el departamento; afina con las coordenadas)</span>'}</div>
    <div><b class="small">Geología:</b> <span class="small">${esc(z.geo)}</span></div>
@@ -1736,20 +1762,27 @@ function marcarCentro(url){return new Promise(ok=>{const im=new Image();im.onloa
   g.lineWidth=lw*2.2;g.strokeStyle='rgba(255,255,255,.85)';g.beginPath();g.arc(cx,cy,rad,0,7);g.stroke();g.beginPath();g.moveTo(cx-rad*1.8,cy);g.lineTo(cx+rad*1.8,cy);g.moveTo(cx,cy-rad*1.8);g.lineTo(cx,cy+rad*1.8);g.stroke();
   g.lineWidth=lw;g.strokeStyle='#c00000';g.beginPath();g.arc(cx,cy,rad,0,7);g.stroke();g.beginPath();g.moveTo(cx-rad*1.8,cy);g.lineTo(cx+rad*1.8,cy);g.moveTo(cx,cy-rad*1.8);g.lineTo(cx,cy+rad*1.8);g.stroke();
   g.fillStyle='#c00000';g.beginPath();g.arc(cx,cy,lw*1.6,0,7);g.fill();ok(c.toDataURL('image/jpeg',0.85))}catch(e){ok(url)}};im.onerror=()=>ok(url);im.src=url})}
-async function buscarGeoSGC(s){if(!tieneXY(s)){toast('Primero pon las coordenadas del sondeo');return}
-  if(navigator.onLine===false){toast('Necesitas señal (internet) para traer la geología del SGC');return}
+async function buscarGeoSGC(s,sil){const aviso=sil?()=>{}:toast;if(!tieneXY(s)){aviso('Primero pon las coordenadas del sondeo');return false}
+  if(navigator.onLine===false){aviso('Necesitas señal (internet) para traer la geología del SGC');return false}
   V.sgcCargando=s.id;render();
   try{const d=await sgcIdent(+s.lat,+s.lon),p=parseSGC(d);
     const g={sym:p.sym,desc:p.desc,edad:p.edad,form:p.form,muni:p.muni,fecha:new Date().toLocaleDateString('es-CO'),lat:+s.lat,lon:+s.lon};
     // intento de guardar el mapa (puede fallar según el navegador: no es crítico)
     try{const r=await fetch(sgcMapaURL(+s.lat,+s.lon,1000,916));if(r.ok){const bl=await r.blob();g.imw=1000;g.imh=916;const u0=await new Promise((ok,ko)=>{const fr=new FileReader();fr.onload=()=>ok(fr.result);fr.onerror=ko;fr.readAsDataURL(bl)});g.img=await marcarCentro(u0)}}catch(e){g.img=''}
-    s.geoSGC=g;autoSitio(s,p.muni);if(num(s.alt)==null)await traerAltitud(s,true);V.sgcCargando=null;saveNow();render();
-    toast(p.sym?('SGC: '+p.sym+(p.form?' · '+p.form:'')):'El SGC respondió, pero sin unidad en ese punto (¿mar o fuera de Colombia?)')}
-  catch(e){V.sgcCargando=null;render();toast('No se pudo conectar al SGC. Revisa la señal e intenta otra vez.')}}
-function cardGeoSGC(s){if(!tieneXY(s))return '';const g=s.geoSGC,cargando=V.sgcCargando===s.id;
-  return `<section class="card" style="display:flex;flex-direction:column;gap:8px"><b>🌐 Geología oficial del SGC en este punto</b>
-   <p class="small muted" style="margin:0">Con señal, trae del Servicio Geológico la unidad exacta de estas coordenadas y su mapa. Hazlo en la casa antes de viajar: queda guardado para el informe.</p>
-   <button class="btn ${g?'':'primary'}" data-a="sgcBuscar" ${cargando?'disabled':''}>${cargando?'Consultando al SGC…':(g?'🔄 Actualizar datos del sitio (con internet)':'🌐 Traer geología del SGC (con internet)')}</button>
+    if(!g.img){const z=zonaQueCubre(+s.lat,+s.lon);if(z){try{const r=await recorteZona(z,+s.lat,+s.lon);if(r){g.img=r.img;g.imw=r.w;g.imh=r.h}}catch(e){}}}
+    s.geoSGC=limpiaGeo(g);autoSitio(s,p.muni);if(num(s.alt)==null)await traerAltitud(s,true);V.sgcCargando=null;saveNow();render();
+    aviso(p.sym?('SGC: '+p.sym+(p.form?' · '+p.form:'')):'El SGC respondió, pero sin unidad en ese punto (¿mar o fuera de Colombia?)');return true}
+  catch(e){V.sgcCargando=null;render();
+    const enEquipo=location.hostname==='192.168.4.1';
+    aviso(e&&e.message==='timeout'?'El SGC no respondió en 20 segundos (su servidor a veces está lento). Espera un rato y toca Actualizar otra vez.'
+      :enEquipo?'Estás en la red del equipo (SEV-Campo), que no tiene internet. Conéctate a tu internet o a los datos del celular y vuelve a tocar Actualizar.'
+      :'No se pudo conectar al SGC. Revisa que tengas internet (no la red SEV-Campo) y que ninguna protección del navegador bloquee srvags.sgc.gov.co.');return false}}
+function cardGeoSGC(s){if(!tieneXY(s))return '';const g=s.geoSGC,cargando=V.sgcCargando===s.id||(V.autoCarga&&V.autoCarga.id===s.id);
+  const zc=zonaQueCubre(+s.lat,+s.lon),vieja=g&&!geoVigente(s);
+  return `<section class="card" style="display:flex;flex-direction:column;gap:8px"><b>🌐 Geología del SGC en este punto</b>
+   <p class="small muted" style="margin:0">Se carga sola al poner las coordenadas con señal y queda guardada. Sin señal, sale de la zona guardada para viajar.</p>
+   ${vieja?'<div class="note warn small">Estos datos son de otras coordenadas. Con señal se actualizan solos (o toca Actualizar).</div>':''}
+   <button class="btn ${g?'':'primary'}" data-a="sitioAuto" ${cargando?'disabled':''}>${cargando?'Cargando datos del sitio…':(g?'🔄 Actualizar datos del sitio (con internet)':'🌐 Traer datos del sitio (con internet)')}</button>
    ${g?`<div class="small" style="display:flex;flex-direction:column;gap:3px">
      ${g.sym?`<div><b>Unidad:</b> ${esc(g.sym)}${g.form?' — '+esc(g.form):''}</div>`:'<div class="muted">El SGC no reporta unidad en el punto exacto (puede ser mar, depósito reciente sin símbolo, o fuera del mapa).</div>'}
      ${g.desc?`<div><b>Roca:</b> ${esc(g.desc)}</div>`:''}
@@ -1757,12 +1790,17 @@ function cardGeoSGC(s){if(!tieneXY(s))return '';const g=s.geoSGC,cargando=V.sgcC
      ${g.muni?`<div><b>Municipio:</b> ${esc(g.muni)}</div>`:''}
      ${(()=>{const h=hidroSitio(g);return h?`<div><b>Agua según la roca:</b> ${esc(h.n)}. Potencial: ${esc(h.niv)}.</div>`:'<div class="muted">No pude clasificar la roca para estimar el agua; el informe usará solo el contexto regional.</div>'})()}
      <div class="muted">Guardado en este equipo: el informe lo usa aunque no tengas internet.</div>
-     <div class="muted">Fuente: SGC, Mapa Geológico de Colombia 2015. Consultado ${esc(g.fecha||'')}.</div></div>
+     <div class="muted">Fuente: SGC, Mapa Geológico de Colombia 2015. ${g.fuente==='zona'?'Tomado sin señal de la zona guardada «'+esc(g.zona||'')+'» (descargada el '+esc(g.fecha||'')+').':'Consultado '+esc(g.fecha||'')+'.'}</div></div>
     ${g.img?`<img src="${g.img}" alt="Mapa SGC" style="width:100%;border-radius:8px;border:1px solid var(--line,#dde3df)"><div class="small muted">Recorte del mapa del SGC centrado en el punto. El sondeo está en el centro.</div>`
       :`<div class="note info small">Guardé los datos de la unidad. El mapa no se pudo guardar en este navegador; para verlo abre: <a href="${sgcMapaURL(+s.lat,+s.lon,1000,916)}" target="_blank" rel="noopener">mapa del SGC</a> (necesita señal). Si quieres el mapa en el informe, pídemelo y te lo dejo embebido.</div>`}
     <button class="btn danger" data-a="sgcBorrar">Borrar</button>`:''}
+   <div style="border-top:1px solid var(--line,#dde3df);padding-top:8px;display:flex;flex-direction:column;gap:6px"><b class="small">🧳 Zona guardada para trabajar sin señal</b>
+   ${zc?`<div class="small">✅ Este punto está dentro de la zona <b>${esc(zc.n)}</b> (unos ${zc.km} km a la redonda, guardada el ${esc(zc.fecha)}). Sin señal, la app saca de ahí la roca de cualquier punto cercano.</div>`
+     :`<div class="small muted">Esta zona todavía no está guardada. Con señal se guarda sola (unos ${ZONA_KM} km a la redonda), o descárgala más grande antes de viajar.</div>`}
+   <div class="row" style="gap:6px"><button class="btn sm" data-a="zonaBajar" data-km="20" ${V.zonaCargando?'disabled':''}>${V.zonaCargando?'Descargando…':'🧳 Descargar zona (20 km)'}</button><button class="btn sm" data-a="zonaBajar" data-km="50" ${V.zonaCargando?'disabled':''}>🧳 Zona grande (50 km)</button></div>
+   ${S.zonasSGC.length?`<div class="small muted">Zonas guardadas en este equipo: ${S.zonasSGC.map(z=>esc(z.n)).join(' · ')} <button class="btn sm danger" data-a="zonasBorrar">Borrar zonas</button></div>`:''}</div>
    </section>`}
-document.addEventListener('click',e=>{const t=e.target.closest('[data-a]');if(!t)return;const s=cur();if(!s)return;
+document.addEventListener('click',e=>{const t=e.target.closest('[data-a]');if(!t)return;const s=sitioActual();if(!s)return;
   if(t.dataset.a==='sgcBuscar'){buscarGeoSGC(s);return}
   if(t.dataset.a==='sgcBorrar'){s.geoSGC=null;saveNow();render();return}});
 
@@ -1771,9 +1809,9 @@ async function traerAltitud(s,silencioso){if(!tieneXY(s)){if(!silencioso)toast('
   if(navigator.onLine===false){if(!silencioso)toast('Necesitas señal (internet) para traer la altitud');return false}
   try{const r=await fetch(`https://api.open-meteo.com/v1/elevation?latitude=${(+s.lat).toFixed(6)}&longitude=${(+s.lon).toFixed(6)}`);
     const d=await r.json(),e=d&&d.elevation&&d.elevation[0];if(typeof e!=='number'||!isFinite(e))throw new Error('sin dato');
-    s.alt=Math.round(e);s.altAuto=true;saveNow();const el=$('#edAlt');if(el)el.value=String(s.alt);if(!silencioso)toast('Altitud aproximada: '+s.alt+' m s.n.m. Puedes corregirla a mano si la mediste.');return true}
+    s.alt=Math.round(e);s.altAuto=true;s.altXY=xyKey(s);saveNow();const el=$('#edAlt');if(el)el.value=String(s.alt);if(!silencioso)toast('Altitud aproximada: '+s.alt+' m s.n.m. Puedes corregirla a mano si la mediste.');return true}
   catch(e){if(!silencioso)toast('No se pudo traer la altitud. Revisa la señal e intenta otra vez.');return false}}
-document.addEventListener('click',e=>{const t=e.target.closest('[data-a="altAuto"]');if(!t)return;const s=cur();if(s)traerAltitud(s)});
+document.addEventListener('click',e=>{const t=e.target.closest('[data-a="altAuto"]');if(!t)return;const s=sitioActual();if(s)traerAltitud(s).then(()=>render())});
 
 /* ---------- potencial de agua según la roca del punto (se calcula sin internet con lo que ya se guardó del SGC) ---------- */
 const HIDRO_CLASES={
@@ -1884,7 +1922,11 @@ function limpiarMuni(nmg){if(!nmg)return '';let s=String(nmg).split(',')[0].repl
   const low=['de','del','la','las','los','y','e','da'];
   return s.split(/\s+/).map((w,i)=>w==='d.c.'||w==='d.c'?'D.C.':(i>0&&low.includes(w))?w:w.charAt(0).toUpperCase()+w.slice(1)).join(' ')}
 /** rellena depto (offline) y, si vino, municipio; no pisa lo que el usuario ya puso */
-function autoSitio(s,muni){if(!s)return;const dp=deptoDeCoord(s.lat,s.lon);if(dp&&!s.depto)s.depto=dp;if(muni&&!s.municipio)s.municipio=limpiarMuni(muni)}
+function autoSitio(s,muni){if(!s||!tieneXY(s))return;const k=xyKey(s),dp=deptoDeCoord(s.lat,s.lon);
+  if(dp&&(!s.depto||(s.deptoAuto&&s.depto!==dp))){if(s.depto&&s.depto!==dp&&s.muniAuto)s.municipio='';s.depto=dp;s.deptoAuto=true}
+  const puede=!s.municipio||(s.muniAuto&&s.muniXY!==k);
+  /* el nombre que trae el SGC es la etiqueta de un pueblo cercano, no el límite municipal: no se usa */
+  if(puede){const m=muniCercano(+s.lat,+s.lon,s.depto);if(m){s.municipio=m.n;s.muniAuto='cerca';s.muniXY=k}}}
 
 /* ---------- rumbo automático desde coordenadas e imagen satelital automática ---------- */
 const RAD=Math.PI/180;
@@ -1911,7 +1953,8 @@ function marcasDeCoord(sevs,bb){const W=bb[2]-bb[0],H=bb[3]-bb[1];return sevs.fi
   const h=halfAB(s),dLat=h*Math.cos(s.rumbo*RAD)/110540,dLon=h*Math.sin(s.rumbo*RAD)/(111320*Math.cos(s.lat*RAD));
   const ax=(s.lon-dLon-bb[0])/W,ay=(bb[3]-(s.lat-dLat))/H,bx=(s.lon+dLon-bb[0])/W,by=(bb[3]-(s.lat+dLat))/H;
   return{sid:s.id,p:[[ax,ay],[bx,by]]}})}
-async function traerSatelite(E){let sevs=sevsDe(E).filter(tieneXY);
+window.toastReal=(...a)=>toast(...a);
+async function traerSatelite(E,sil){const toast=sil?()=>{}:window.toastReal;let sevs=sevsDe(E).filter(tieneXY);
   if(sevs.length<1){/* el estudio puede apuntar a sondeos borrados o reimportados (id nuevo): se rehace la lista con los de la misma línea */
     const L=E.linea?S.sondeos.filter(x=>x.linea===E.linea):[];
     if(L.some(tieneXY)){E.sevs=L.map(x=>x.id);saveNow();sevs=sevsDe(E).filter(tieneXY)}}
@@ -2069,7 +2112,7 @@ function vImportar(){
     <button class="btn" data-a="impLeer">Leer texto</button></section>
   ${prev}
   ${dest?'':`<section class="card" style="display:flex;flex-direction:column;gap:10px"><b>Zona geológica (SGC)</b>
-    <p class="small muted" style="margin:0">La app ya trae la geología de la región Caribe. Para otras zonas (por ejemplo Antioquia), carga aquí el <b>paquete de zona</b> que te preparo: queda adentro para siempre, sin internet. Cárgalo antes de viajar.${S.zonasGeo&&S.zonasGeo.length?' Tienes '+S.zonasGeo.length+' zona(s) importada(s).':''}</p>
+    <p class="small muted" style="margin:0">Ya no hace falta para trabajar: la app trae un resumen de todos los departamentos y guarda sola la geología del SGC alrededor de tus coordenadas. Si alguien te prepara un <b>paquete de zona</b> con más detalle, cárgalo aquí: queda adentro para siempre, sin internet. Cárgalo antes de viajar.${S.zonasGeo&&S.zonasGeo.length?' Tienes '+S.zonasGeo.length+' zona(s) importada(s).':''}</p>
     <div class="row" style="gap:6px"><button class="btn" data-a="impZonaGeo">Importar zona (archivo)</button><button class="btn" data-a="pegarZonaGeo">Pegar zona</button>${S.zonasGeo&&S.zonasGeo.length?'<button class="btn danger" data-a="borrarZonasGeo">Borrar importadas</button>':''}</div>
     <input type="file" id="fZonaGeo" accept=".json,application/json,text/plain" hidden></section>`}
   ${dest?'':`<section class="card" style="display:flex;flex-direction:column;gap:10px"><b>Estudios de referencia</b>
@@ -2217,7 +2260,7 @@ const hayDatosPropios=()=>S.sondeos.some(s=>!s.ejemplo&&!s.demo&&!/San Fernando/
 function pendienteRespaldo(){const r=respInfo();return r.cambios&&hayDatosPropios()&&(!r.f||r.horas>=6)}
 function bannerRespaldo(){if(!pendienteRespaldo())return '';const r=respInfo();
   return `<div class="note warn" style="display:flex;flex-direction:column;gap:8px"><b>💾 Respaldo pendiente</b><span>Hay cambios sin respaldar (${respTexto(r)}). Tus datos viven solo en este navegador: si borras los datos de Chrome o cambias de celular, se pierden. Haz el respaldo y mándatelo por correo, Drive o WhatsApp.</span><button class="btn primary" data-a="respaldo">Respaldar ahora</button></div>`}
-const APP_VER='v22';
+const APP_VER='v23 (2-dic-2026)';
 function lineaRespaldo(){const r=respInfo();return `<div class="small muted">💾 ${respTexto(r).replace(/^./,c=>c.toUpperCase())}${r.cambios&&r.f?' · hay cambios nuevos':''}. · Versión de la app: ${APP_VER}</div>`}
 
 /* ---------- PDF propio (sin internet ni librerías) ---------- */
@@ -2649,11 +2692,295 @@ function distKm(a,b,c,d){const R=6371,r=Math.PI/180,x=Math.sin((c-a)*r/2)**2+Mat
 function zonaCercana(s){if(!s.depto)return null;const z=S.zonas.find(z=>z.depto===s.depto&&z.id!==(s.zonaId||'general'));return z?{z}:null}
 /** Ley de Archie con la fórmula de Humble (arenas no consolidadas): F = 0,62·φ^-2,15; ρ = F·ρagua. */
 function archie(ec,phiMin=0.25,phiMax=0.35){const rw=10000/ec,F=p=>0.62*Math.pow(p,-2.15);return{rw,min:rw*F(phiMax),max:rw*F(phiMin)}}
-const munsDe=dep=>PUEBLOS.filter(p=>p[1]===dep).map(p=>p[0]).sort((a,b)=>a.localeCompare(b,'es'));
+const munsDe=dep=>(MUNIS[dep]?munisDe(dep).map(m=>m.n):PUEBLOS.filter(p=>p[1]===dep).map(p=>p[0])).sort((a,b)=>a.localeCompare(b,'es'));
 const sitioTexto=s=>[s.municipio,s.depto].filter(Boolean).join(', ');
 const enlaces=()=>`<a href="https://www2.sgc.gov.co/MGC/Paginas/gmc_1_5M2023.aspx" target="_blank" rel="noopener">Mapa Geológico de Colombia (SGC)</a> · <a href="https://www2.sgc.gov.co/sgc/mapas/Paginas/geoportal.aspx" target="_blank" rel="noopener">Geoportal SGC</a>`;
 
-function tSitio(s){return cardCoords(s)+(typeof tGeo==='function'?tGeo(s):'')+(typeof cardGeoSGC==='function'?cardGeoSGC(s):'')+tSitio0(s)}
+/* Municipios de Colombia con la ubicación de su cabecera (DANE, DIVIPOLA, datos.gov.co). */
+const MUNIS={
+'Amazonas':'El Encanto|-1.7481|-73.2071;La Chorrera|-1.4426|-72.7919;La Pedrera|-1.3203|-69.5855;La Victoria|0.0549|-71.2232;Leticia|-4.1989|-69.9417;Mirití - Paraná|-0.8888|-70.9889;Puerto Alegría|-1.0057|-74.0145;Puerto Arica|-2.147|-71.7522;Puerto Nariño|-3.7799|-70.3649;Puerto Santander|-0.6212|-72.3842;Tarapacá|-2.8901|-69.7417',
+'Antioquia':'Abejorral|5.7893|-75.4287;Abriaquí|6.6323|-76.0643;Alejandría|6.3761|-75.1413;Amagá|6.0387|-75.7022;Amalfi|6.9097|-75.0775;Andes|5.6572|-75.8788;Angelópolis|6.1097|-75.7114;Angostura|6.8852|-75.3351;Anorí|7.0747|-75.1484;Anzá|6.3026|-75.8544;Apartadó|7.883|-76.6253;Arboletes|8.8493|-76.4267;Argelia|5.7315|-75.1411;Armenia|6.1557|-75.7866;Barbosa|6.4392|-75.3316;Bello|6.3336|-75.5552;Belmira|6.6063|-75.6678;Betania|5.7462|-75.9768;Betulia|6.1152|-75.9845;Briceño|7.1128|-75.5504;Buriticá|6.7208|-75.907;Caicedo|6.4056|-75.9829;Caldas|6.0911|-75.6337;Campamento|6.9798|-75.2981;Caracolí|6.4098|-74.7574;Caramanta|5.5485|-75.6439;Carepa|7.7551|-76.6527;Carolina|6.726|-75.2832;Caucasia|7.9773|-75.198;Cañasgordas|6.7539|-76.0282;Chigorodó|7.6661|-76.6815;Cisneros|6.5378|-75.087;Ciudad Bolívar|5.8503|-76.0215;Cocorná|6.0583|-75.1855;Concepción|6.3943|-75.2576;Concordia|6.0457|-75.9084;Copacabana|6.3486|-75.5094;Cáceres|7.5784|-75.3521;Dabeiba|6.9981|-76.2616;Donmatías|6.4856|-75.3926;Ebéjico|6.3256|-75.7664;El Bagre|7.5975|-74.7991;El Carmen de Viboral|6.0829|-75.3339;El Santuario|6.1369|-75.2655;Entrerríos|6.5663|-75.5177;Envigado|6.1667|-75.5822;Fredonia|5.928|-75.6751;Frontino|6.7761|-76.1308;Giraldo|6.6808|-75.9522;Girardota|6.3795|-75.4442;Granada|6.1429|-75.1844;Guadalupe|6.8151|-75.2399;Guarne|6.2779|-75.4416;Guatapé|6.2325|-75.16;Gómez Plata|6.6833|-75.22;Heliconia|6.2068|-75.7343;Hispania|5.7995|-75.9066;Itagüí|6.1751|-75.6121;Ituango|7.1716|-75.7647;Jardín|5.5975|-75.819;Jericó|5.7897|-75.7855;La Ceja|6.0281|-75.4294;La Estrella|6.1452|-75.6377;La Pintada|5.7438|-75.6078;La Unión|5.9738|-75.3609;Liborina|6.6773|-75.8128;Maceo|6.5521|-74.7872;Marinilla|6.174|-75.3393;Medellín|6.2466|-75.5818;Montebello|5.9463|-75.5235;Murindó|6.9777|-76.8175;Mutatá|7.2429|-76.4359;Nariño|5.6108|-75.1763;Nechí|8.0941|-74.7765;Necoclí|8.4345|-76.7873;Olaya|6.6265|-75.8118;Peque|7.021|-75.9104;Peñol|6.2193|-75.2427;Pueblorrico|5.7916|-75.8399;Puerto Berrío|6.487|-74.41;Puerto Nare|6.186|-74.583;Puerto Triunfo|5.8713|-74.6412;Remedios|7.0294|-74.6981;Retiro|6.0625|-75.5013;Rionegro|6.1471|-75.3773;Sabanalarga|6.85|-75.8166;Sabaneta|6.1499|-75.6155;Salgar|5.9642|-75.9768;San Andrés de Cuerquía|6.9167|-75.6746;San Carlos|6.1877|-74.9881;San Francisco|5.9635|-75.1016;San Jerónimo|6.4481|-75.727;San José de la Montaña|6.8501|-75.6834;San Juan de Urabá|8.759|-76.5286;San Luis|6.043|-74.9936;San Pedro de Urabá|8.2769|-76.3806;San Pedro de los Milagros|6.4601|-75.5567;San Rafael|6.2938|-75.0285;San Roque|6.4859|-75.0191;San Vicente Ferrer|6.2822|-75.3326;Santa Bárbara|5.8755|-75.5674;Santa Fé de Antioquia|6.5565|-75.8266;Santa Rosa de Osos|6.6434|-75.4607;Santo Domingo|6.473|-75.1649;Segovia|7.0796|-74.7016;Sonsón|5.7149|-75.3096;Sopetrán|6.5007|-75.7474;Tarazá|7.5801|-75.4014;Tarso|5.8645|-75.823;Titiribí|6.0624|-75.7919;Toledo|7.0103|-75.6923;Turbo|8.0899|-76.7289;Támesis|5.6646|-75.7144;Uramita|6.8984|-76.1733;Urrao|6.3173|-76.134;Valdivia|7.1652|-75.4393;Valparaíso|5.6146|-75.6245;Vegachí|6.7735|-74.7987;Venecia|5.9647|-75.7355;Vigía del Fuerte|6.5882|-76.896;Yalí|6.6766|-74.8401;Yarumal|6.9638|-75.4188;Yolombó|6.5945|-75.0134;Yondó|7.004|-73.9124;Zaragoza|7.4886|-74.8671',
+'Arauca':'Arauca|7.0727|-70.7474;Arauquita|7.027|-71.4267;Cravo Norte|6.3039|-70.2043;Fortul|6.7967|-71.7688;Puerto Rondón|6.2815|-71.1034;Saravena|6.9539|-71.8728;Tame|6.4533|-71.7544',
+'Atlántico':'Baranoa|10.7944|-74.9161;Barranquilla|10.978|-74.8155;Campo de la Cruz|10.3783|-74.8808;Candelaria|10.4619|-74.8797;Galapa|10.919|-74.8704;Juan de Acosta|10.8325|-75.041;Luruaco|10.6105|-75.142;Malambo|10.8571|-74.7769;Manatí|10.4491|-74.9569;Palmar de Varela|10.7386|-74.7548;Piojó|10.7492|-75.1076;Polonuevo|10.7774|-74.853;Ponedera|10.6418|-74.7539;Puerto Colombia|11.0153|-74.8886;Repelón|10.4934|-75.1255;Sabanagrande|10.7925|-74.7595;Sabanalarga|10.6321|-74.9213;Santa Lucía|10.3243|-74.9592;Santo Tomás|10.7587|-74.7579;Soledad|10.9099|-74.7861;Suan|10.3354|-74.8817;Tubará|10.8736|-74.9787;Usiacurí|10.743|-74.977',
+'Bogotá D.C.':'Bogotá D.C.|4.6493|-74.107',
+'Bolívar':'Achí|8.5701|-74.5577;Altos del Rosario|8.7919|-74.1649;Arenal|8.4589|-73.9411;Arjona|10.2567|-75.3443;Arroyohondo|10.2501|-75.0192;Barranco de Loba|8.9478|-74.1044;Calamar|10.2504|-74.9161;Cantagallo|7.3787|-73.9146;Cartagena de Indias|10.3851|-75.4963;Cicuco|9.2743|-74.646;Clemencia|10.5675|-75.3285;Córdoba|9.5869|-74.8274;El Carmen de Bolívar|9.7187|-75.1212;El Guamo|10.031|-74.9761;El Peñón|8.9883|-73.9493;Hatillo de Loba|8.956|-74.0779;Magangué|9.2638|-74.7667;Mahates|10.2333|-75.1916;Margarita|9.1578|-74.2851;María la Baja|9.9824|-75.3005;Montecristo|8.2972|-74.4712;Morales|8.2766|-73.8682;Norosí|8.5263|-74.038;Pinillos|8.9149|-74.4623;Regidor|8.6663|-73.8216;Río Viejo|8.5879|-73.8405;San Cristóbal|10.3928|-75.0651;San Estanislao|10.3986|-75.1531;San Fernando|9.2142|-74.3238;San Jacinto|9.8303|-75.121;San Jacinto del Cauca|8.2516|-74.7212;San Juan Nepomuceno|9.9538|-75.0818;San Martín de Loba|8.9375|-74.0391;San Pablo|7.4767|-73.9246;Santa Catalina|10.6053|-75.2879;Santa Cruz de Mompox|9.2442|-74.4282;Santa Rosa|10.4444|-75.3698;Santa Rosa del Sur|7.9639|-74.0522;Simití|7.9539|-73.9473;Soplaviento|10.3884|-75.1364;Talaigua Nuevo|9.304|-74.5675;Tiquisio|8.5587|-74.2629;Turbaco|10.3483|-75.4272;Turbaná|10.2746|-75.4427;Villanueva|10.4441|-75.2756;Zambrano|9.7463|-74.8179',
+'Boyacá':'Almeida|4.9709|-73.3789;Aquitania|5.5186|-72.884;Arcabuco|5.7557|-73.4375;Belén|5.9892|-72.9116;Berbeo|5.2275|-73.1272;Betéitiva|5.91|-72.809;Boavita|6.3307|-72.5849;Boyacá|5.4546|-73.3619;Briceño|5.6909|-73.9233;Buenavista|5.5126|-73.9422;Busbanzá|5.8314|-72.8842;Caldas|5.5546|-73.8656;Campohermoso|5.0317|-73.1042;Cerinza|5.9559|-72.9479;Chinavita|5.1675|-73.3685;Chiquinquirá|5.6138|-73.8187;Chiscas|6.5531|-72.501;Chita|6.1871|-72.4719;Chitaraque|6.0274|-73.4471;Chivatá|5.5589|-73.2825;Chivor|4.8882|-73.3684;Chíquiza|5.6398|-73.4495;Ciénega|5.4087|-73.296;Coper|5.4751|-74.0456;Corrales|5.8281|-72.8448;Covarachía|6.5002|-72.739;Cubará|6.9973|-72.1079;Cucaita|5.5445|-73.4543;Cuítiva|5.5804|-72.9659;Cómbita|5.6345|-73.324;Duitama|5.823|-73.0306;El Cocuy|6.4077|-72.4445;El Espino|6.483|-72.497;Firavitoba|5.6689|-72.9934;Floresta|5.8595|-72.9181;Gachantivá|5.7519|-73.5491;Garagoa|5.0832|-73.3644;Guacamayas|6.4597|-72.5008;Guateque|5.0073|-73.4712;Guayatá|4.9671|-73.4897;Gámeza|5.8023|-72.8055;Güicán de la Sierra|6.4629|-72.4118;Iza|5.6116|-72.9796;Jenesano|5.3858|-73.3637;Jericó|6.1457|-72.5711;La Capilla|5.0957|-73.4443;La Uvita|6.3162|-72.56;La Victoria|5.5238|-74.2344;Labranzagrande|5.5627|-72.5778;Macanal|4.9725|-73.3196;Maripí|5.5501|-74.0041;Miraflores|5.1965|-73.1456;Mongua|5.7542|-72.7981;Monguí|5.7235|-72.8493;Moniquirá|5.8763|-73.5734;Motavita|5.5777|-73.3678;Muzo|5.5328|-74.1027;Nobsa|5.768|-72.937;Nuevo Colón|5.3553|-73.4568;Oicatá|5.5952|-73.3084;Otanche|5.6575|-74.181;Pachavita|5.1401|-73.397;Paipa|5.7799|-73.1178;Pajarito|5.2938|-72.7032;Panqueba|6.4434|-72.4594;Pauna|5.6563|-73.9784;Paya|5.6257|-72.4238;Paz de Río|5.9876|-72.7491;Pesca|5.5588|-73.0509;Pisba|5.7214|-72.486;Puerto Boyacá|5.9766|-74.5878;Páez|5.0973|-73.0527;Quípama|5.5206|-74.18;Ramiriquí|5.4003|-73.3348;Rondón|5.3574|-73.2085;Ráquira|5.5391|-73.6325;Saboyá|5.6978|-73.7645;Samacá|5.4922|-73.4856;San Eduardo|5.224|-73.0777;San José de Pare|6.0189|-73.5454;San Luis de Gaceno|4.8198|-73.1681;San Mateo|6.4017|-72.5553;San Miguel de Sema|5.5181|-73.722;San Pablo de Borbur|5.6507|-74.07;Santa María|4.8572|-73.2635;Santa Rosa de Viterbo|5.8745|-72.9825;Santa Sofía|5.7133|-73.6027;Santana|6.0569|-73.4816;Sativanorte|6.1311|-72.7085;Sativasur|6.0932|-72.7124;Siachoque|5.5118|-73.2447;Soatá|6.3319|-72.6841;Socha|5.9967|-72.692;Socotá|6.0412|-72.6367;Sogamoso|5.724|-72.9244;Somondoco|4.9857|-73.4334;Sora|5.5668|-73.4502;Soracá|5.5009|-73.3328;Sotaquirá|5.765|-73.2466;Susacón|6.2303|-72.6903;Sutamarchán|5.6198|-73.6205;Sutatenza|5.023|-73.4523;Sáchica|5.5843|-73.5425;Tasco|5.9098|-72.781;Tenza|5.0768|-73.4212;Tibaná|5.3173|-73.3965;Tibasosa|5.7472|-72.9994;Tinjacá|5.5797|-73.6468;Tipacoque|6.4192|-72.6917;Toca|5.5665|-73.1848;Togüí|5.9374|-73.5137;Tota|5.5605|-72.9859;Tunja|5.5399|-73.3555;Tununguá|5.7306|-73.9332;Turmequé|5.3233|-73.4918;Tuta|5.6891|-73.2303;Tutazá|6.0326|-72.856;Tópaga|5.7682|-72.8322;Ventaquemada|5.3687|-73.5224;Villa de Leyva|5.6325|-73.5249;Viracachá|5.4368|-73.2969;Zetaquira|5.2834|-73.171;Úmbita|5.2212|-73.4569',
+'Caldas':'Aguadas|5.6102|-75.4549;Anserma|5.2365|-75.7843;Aranzazu|5.2712|-75.4913;Belalcázar|4.9938|-75.8119;Chinchiná|4.9852|-75.6075;Filadelfia|5.2971|-75.5625;La Dorada|5.4608|-74.6688;La Merced|5.3965|-75.5465;Manizales|5.0577|-75.491;Manzanares|5.2557|-75.1528;Marmato|5.4742|-75.6;Marquetalia|5.2975|-75.0531;Marulanda|5.2843|-75.2597;Neira|5.1669|-75.52;Norcasia|5.5748|-74.8895;Palestina|5.0179|-75.6246;Pensilvania|5.3833|-75.1603;Pácora|5.5272|-75.4596;Riosucio|5.4237|-75.7021;Risaralda|5.1645|-75.7672;Salamina|5.403|-75.4872;Samaná|5.4131|-74.9923;San José|5.0823|-75.7921;Supía|5.4468|-75.6497;Victoria|5.3174|-74.9112;Villamaría|5.0389|-75.5025;Viterbo|5.0627|-75.8706',
+'Caquetá':'Albania|1.3285|-75.8784;Belén de los Andaquíes|1.4158|-75.8724;Cartagena del Chairá|1.3324|-74.8479;Curillo|1.0335|-75.9192;El Doncello|1.68|-75.2836;El Paujíl|1.5702|-75.3261;Florencia|1.6182|-75.6098;La Montañita|1.4792|-75.4364;Milán|1.2902|-75.5069;Morelia|1.4866|-75.7241;Puerto Rico|1.9091|-75.1576;San José del Fragua|1.3303|-75.9738;San Vicente del Caguán|2.1194|-74.7679;Solano|0.6991|-75.2537;Solita|0.8765|-75.6199;Valparaíso|1.1946|-75.7067',
+'Casanare':'Aguazul|5.1726|-72.5468;Chámeza|5.2145|-72.8702;Hato Corozal|6.1541|-71.7642;La Salina|6.1278|-72.335;Maní|4.8168|-72.2814;Monterrey|4.877|-72.8941;Nunchía|5.6365|-72.1953;Orocué|4.7903|-71.3385;Paz de Ariporo|5.8798|-71.8903;Pore|5.7277|-71.9929;Recetor|5.2292|-72.761;Sabanalarga|4.8548|-73.0387;San Luis de Palenque|5.4224|-71.7322;Sácama|6.0967|-72.2502;Tauramena|5.019|-72.7466;Trinidad|5.4122|-71.6628;Támara|5.8295|-72.1616;Villanueva|4.6104|-72.9278;Yopal|5.3271|-72.3961',
+'Cauca':'Almaguer|1.9134|-76.8561;Argelia|2.2574|-77.249;Balboa|2.041|-77.2158;Bolívar|1.8375|-76.9662;Buenos Aires|3.0154|-76.6422;Cajibío|2.6234|-76.5707;Caldono|2.7981|-76.4843;Caloto|3.0345|-76.4089;Corinto|3.1739|-76.2619;El Tambo|2.4514|-76.8109;Florencia|1.6825|-77.0725;Guachené|3.1342|-76.3922;Guapi|2.5713|-77.888;Inzá|2.5492|-76.0635;Jambaló|2.7778|-76.3239;La Sierra|2.1794|-76.7633;La Vega|2.0018|-76.7788;López de Micay|2.8468|-77.2478;Mercaderes|1.7892|-77.1643;Miranda|3.2547|-76.2287;Morales|2.7547|-76.6291;Padilla|3.221|-76.3133;Patía|2.1159|-76.9811;Piamonte|1.1175|-76.3276;Piendamó - Tunía|2.6423|-76.5286;Popayán|2.4596|-76.5994;Puerto Tejada|3.2333|-76.4177;Puracé|2.3415|-76.4967;Páez|2.6457|-75.9707;Rosas|2.2609|-76.7403;San Sebastián|1.8385|-76.7695;Santa Rosa|1.7009|-76.5733;Santander de Quilichao|3.015|-76.4851;Silvia|2.6119|-76.3798;Sotará - Paispamba|2.2532|-76.6134;Sucre|2.0382|-76.9263;Suárez|2.9598|-76.6936;Timbiquí|2.7773|-77.6675;Timbío|2.3497|-76.6845;Toribío|2.953|-76.2703;Totoró|2.5103|-76.4036;Villa Rica|3.1776|-76.458',
+'Cesar':'Aguachica|8.3068|-73.614;Agustín Codazzi|10.0405|-73.2384;Astrea|9.4981|-73.9758;Becerril|9.7044|-73.2787;Bosconia|9.9751|-73.8888;Chimichagua|9.2587|-73.8133;Chiriguaná|9.3611|-73.5999;Curumaní|9.2017|-73.5408;El Copey|10.1499|-73.9627;El Paso|9.6685|-73.742;Gamarra|8.3248|-73.7376;González|8.3896|-73.38;La Gloria|8.6193|-73.8032;La Jagua de Ibirico|9.5638|-73.3341;La Paz|10.3876|-73.1714;Manaure Balcón del Cesar|10.3908|-73.0295;Pailitas|8.9594|-73.6258;Pelaya|8.6895|-73.6667;Pueblo Bello|10.4173|-73.5862;Río de Oro|8.2923|-73.3864;San Alberto|7.7611|-73.3939;San Diego|10.333|-73.1812;San Martín|7.9999|-73.5109;Tamalameque|8.8617|-73.8122;Valledupar|10.4605|-73.2594',
+'Chocó':'Acandí|8.5122|-77.28;Alto Baudó|5.5162|-76.9744;Atrato|5.5314|-76.6357;Bagadó|5.4097|-76.4161;Bahía Solano|6.2228|-77.4014;Bajo Baudó|4.9546|-77.3657;Bojayá|6.5597|-76.8868;Carmen del Darién|7.1583|-76.9708;Condoto|5.091|-76.6507;Cértegui|5.3714|-76.6076;El Cantón del San Pablo|5.3353|-76.7268;El Carmen de Atrato|5.8998|-76.1421;El Litoral del San Juan|4.2596|-77.3637;Istmina|5.1539|-76.6852;Juradó|7.1036|-77.7628;Lloró|5.4979|-76.5451;Medio Atrato|5.9949|-76.783;Medio Baudó|5.1925|-76.9509;Medio San Juan|5.0983|-76.6944;Nuevo Belén de Bajirá|7.3719|-76.7173;Nuquí|5.7098|-77.2655;Nóvita|4.9561|-76.6095;Quibdó|5.6822|-76.6381;Riosucio|7.4367|-77.1132;Río Iró|5.1863|-76.4729;Río Quito|5.4837|-76.7407;San José del Palmar|4.897|-76.2342;Sipí|4.6526|-76.6435;Tadó|5.2649|-76.5586;Unguía|8.0441|-77.0925;Unión Panamericana|5.2811|-76.6301',
+'Cundinamarca':'Agua de Dios|4.3753|-74.6692;Albán|4.878|-74.4383;Anapoima|4.5627|-74.5287;Anolaima|4.7617|-74.4638;Apulo|4.5203|-74.5939;Arbeláez|4.2725|-74.4149;Beltrán|4.8028|-74.7417;Bituima|4.8722|-74.5396;Bojacá|4.7372|-74.3446;Cabrera|3.9852|-74.4845;Cachipay|4.731|-74.4357;Cajicá|4.92|-74.023;Caparrapí|5.3476|-74.491;Carmen de Carupa|5.3491|-73.9014;Chaguaní|4.9489|-74.5935;Chipaque|4.4427|-74.0449;Choachí|4.527|-73.9229;Chocontá|5.1452|-73.6835;Chía|4.8665|-74.05;Cogua|5.0618|-73.9785;Cota|4.8126|-74.1026;Cucunubá|5.2498|-73.7661;Cáqueza|4.4041|-73.9465;El Colegio|4.578|-74.4423;El Peñón|5.2487|-74.2902;El Rosal|4.8506|-74.2631;Facatativá|4.8134|-74.3501;Fosca|4.3391|-73.939;Funza|4.7104|-74.2015;Fusagasugá|4.3367|-74.3754;Fómeque|4.4855|-73.8925;Fúquene|5.404|-73.7959;Gachalá|4.6936|-73.5202;Gachancipá|4.9909|-73.8735;Gachetá|4.8164|-73.6364;Gama|4.7633|-73.611;Girardot|4.3131|-74.7982;Granada|4.5198|-74.3508;Guachetá|5.3834|-73.687;Guaduas|5.0721|-74.6034;Guasca|4.8667|-73.8771;Guataquí|4.5175|-74.7901;Guatavita|4.9352|-73.8329;Guayabal de Síquima|4.878|-74.4674;Guayabetal|4.2153|-73.8151;Gutiérrez|4.2547|-74.003;Jerusalén|4.5623|-74.6955;Junín|4.7906|-73.663;La Calera|4.7211|-73.9682;La Mesa|4.631|-74.4616;La Palma|5.3588|-74.391;La Peña|5.1989|-74.3941;La Vega|4.9978|-74.3369;Lenguazaque|5.3061|-73.7115;Machetá|5.0801|-73.6082;Madrid|4.7328|-74.2659;Manta|5.009|-73.5404;Medina|4.5063|-73.3484;Mosquera|4.7065|-74.2212;Nariño|4.3998|-74.8247;Nemocón|5.0687|-73.8779;Nilo|4.3058|-74.62;Nimaima|5.126|-74.386;Nocaima|5.0695|-74.3791;Pacho|5.1369|-74.1561;Paime|5.3705|-74.1522;Pandi|4.1904|-74.4866;Paratebueno|4.3748|-73.2128;Pasca|4.309|-74.3023;Puerto Salgar|5.4654|-74.6537;Pulí|4.682|-74.7144;Quebradanegra|5.1181|-74.4801;Quetame|4.3299|-73.8632;Quipile|4.7448|-74.5337;Ricaurte|4.2821|-74.7729;San Antonio del Tequendama|4.6161|-74.3514;San Bernardo|4.1794|-74.423;San Cayetano|5.3329|-74.0248;San Francisco|4.9729|-74.2897;San Juan de Rioseco|4.8476|-74.6219;Sasaima|4.9622|-74.4326;Sesquilé|5.0448|-73.7961;Sibaté|4.4926|-74.2579;Silvania|4.382|-74.4055;Simijaca|5.5052|-73.8507;Soacha|4.5793|-74.2155;Sopó|4.9154|-73.9433;Subachoque|4.9291|-74.1728;Suesca|5.1035|-73.7982;Supatá|5.0616|-74.2354;Susa|5.4553|-73.8139;Sutatausa|5.2475|-73.8532;Tabio|4.9168|-74.0965;Tausa|5.1963|-73.8878;Tena|4.6553|-74.3892;Tenjo|4.872|-74.1437;Tibacuy|4.3486|-74.4527;Tibirita|5.0523|-73.5045;Tocaima|4.4593|-74.6363;Tocancipá|4.9646|-73.9121;Topaipí|5.3362|-74.3006;Ubalá|4.7476|-73.5315;Ubaque|4.4838|-73.9335;Une|4.4024|-74.0252;Venecia|4.0891|-74.4783;Vergara|5.1173|-74.3462;Vianí|4.8752|-74.5613;Villa de San Diego de Ubaté|5.3075|-73.8144;Villagómez|5.273|-74.1951;Villapinzón|5.2164|-73.5957;Villeta|5.0128|-74.4697;Viotá|4.4394|-74.5231;Yacopí|5.4593|-74.3381;Zipacón|4.7599|-74.3796;Zipaquirá|5.0255|-73.9944;Útica|5.1905|-74.4832',
+'Córdoba':'Ayapel|8.3138|-75.146;Buenavista|8.2212|-75.4809;Canalete|8.7869|-76.2415;Cereté|8.8885|-75.7961;Chimá|9.1497|-75.6269;Chinú|9.1055|-75.3996;Ciénaga de Oro|8.8758|-75.6208;Cotorra|9.0372|-75.7992;La Apartada|8.0501|-75.336;Lorica|9.2408|-75.8161;Los Córdobas|8.8921|-76.3552;Momil|9.2407|-75.678;Montelíbano|7.9738|-75.4168;Montería|8.7598|-75.8731;Moñitos|9.2452|-76.1291;Planeta Rica|8.4082|-75.5832;Pueblo Nuevo|8.5041|-75.508;Puerto Escondido|9.0054|-76.2604;Puerto Libertador|7.8889|-75.6718;Purísima de la Concepción|9.2393|-75.725;Sahagún|8.943|-75.4458;San Andrés de Sotavento|9.1454|-75.5088;San Antero|9.3764|-75.7611;San Bernardo del Viento|9.3525|-75.9551;San Carlos|8.7993|-75.6988;San José de Uré|7.7873|-75.5335;San Pelayo|8.9584|-75.8356;Tierralta|8.1706|-76.0598;Tuchín|9.1866|-75.554;Valencia|8.255|-76.1508',
+'Guainía':'Barrancominas|3.4942|-69.8141;Cacahual|3.5262|-67.4133;Inírida|3.8668|-67.9186;La Guadalupe|1.6325|-66.9637;Morichal|2.2651|-69.9194;Pana Pana|1.8657|-69.0099;Puerto Colombia|2.7264|-67.5668;San Felipe|1.9125|-67.0678',
+'Guaviare':'Calamar|1.961|-72.6552;El Retorno|2.3302|-72.6273;Miraflores|1.3375|-71.9504;San José del Guaviare|2.5659|-72.6393',
+'Huila':'Acevedo|1.8052|-75.8887;Agrado|2.2599|-75.772;Aipe|3.224|-75.239;Algeciras|2.5217|-75.3154;Altamira|2.0638|-75.7885;Baraya|3.1522|-75.0548;Campoalegre|2.6868|-75.3257;Colombia|3.3767|-74.8028;Elías|2.0129|-75.9383;Garzón|2.1965|-75.6271;Gigante|2.384|-75.5477;Guadalupe|2.0243|-75.7572;Hobo|2.5808|-75.4477;Isnos|1.9295|-76.2176;La Argentina|2.1985|-75.9798;La Plata|2.3893|-75.8913;Neiva|2.9354|-75.2773;Nátaga|2.5451|-75.8088;Oporapa|2.0251|-75.9952;Paicol|2.4497|-75.7732;Palermo|2.8896|-75.4353;Palestina|1.7237|-76.1333;Pital|2.2666|-75.8045;Pitalito|1.8526|-76.0494;Rivera|2.7776|-75.2588;Saladoblanco|1.9934|-76.0447;San Agustín|1.8811|-76.2704;Santa María|2.9396|-75.5862;Suaza|1.9761|-75.7952;Tarqui|2.1113|-75.824;Tello|3.0675|-75.1388;Teruel|2.741|-75.567;Tesalia|2.4864|-75.7303;Timaná|1.9745|-75.9322;Villavieja|3.2188|-75.2172;Yaguará|2.6647|-75.518;Íquira|2.6494|-75.6345',
+'La Guajira':'Albania|11.1516|-72.6123;Barrancas|10.9587|-72.7936;Dibulla|11.2715|-73.3076;Distracción|10.8984|-72.8874;El Molino|10.6535|-72.9267;Fonseca|10.8867|-72.8463;Hatonuevo|11.0689|-72.759;La Jagua del Pilar|10.5119|-73.0726;Maicao|11.3785|-72.2427;Manaure|11.7738|-72.4387;Riohacha|11.5286|-72.9118;San Juan del Cesar|10.7695|-73.0006;Uribia|11.7119|-72.2659;Urumita|10.5602|-73.0125;Villanueva|10.6088|-72.9776',
+'Magdalena':'Algarrobo|10.1881|-74.0611;Aracataca|10.5898|-74.1867;Ariguaní|9.847|-74.2365;Cerro de San Antonio|10.3255|-74.8685;Chivolo|10.0266|-74.6222;Ciénaga|11.0067|-74.2413;Concordia|10.2573|-74.833;El Banco|9.0085|-73.9744;El Piñón|10.4028|-74.8231;El Retén|10.6105|-74.2684;Fundación|10.5141|-74.1915;Guamal|9.1444|-74.2237;Nueva Granada|9.8019|-74.3918;Pedraza|10.1883|-74.9154;Pijiño del Carmen|9.3319|-74.459;Pivijay|10.4607|-74.6133;Plato|9.7967|-74.7845;Puebloviejo|10.9948|-74.2825;Remolino|10.702|-74.7162;Sabanas de San Ángel|10.0325|-74.2139;Salamina|10.4912|-74.7942;San Sebastián de Buenavista|9.2417|-74.3515;San Zenón|9.2451|-74.499;Santa Ana|9.3243|-74.5668;Santa Bárbara de Pinto|9.4323|-74.7047;Santa Marta|11.2047|-74.1998;Sitionuevo|10.7753|-74.72;Tenerife|9.8983|-74.8598;Zapayán|10.1683|-74.7169;Zona Bananera|10.763|-74.1401',
+'Meta':'Acacías|3.9904|-73.766;Barranca de Upía|4.5662|-72.9611;Cabuyaro|4.2867|-72.7918;Castilla la Nueva|3.83|-73.6873;Cubarral|3.7937|-73.838;Cumaral|4.27|-73.4871;El Calvario|4.3527|-73.7133;El Castillo|3.5639|-73.7942;El Dorado|3.74|-73.8353;Fuente de Oro|3.4629|-73.6181;Granada|3.5471|-73.7058;Guamal|3.8797|-73.7688;La Macarena|2.1771|-73.7866;Lejanías|3.5251|-74.0235;Mapiripán|2.8966|-72.1355;Mesetas|3.3827|-74.0443;Puerto Concordia|2.624|-72.7602;Puerto Gaitán|4.3149|-72.0876;Puerto Lleras|3.2721|-73.3739;Puerto López|4.0935|-72.9573;Puerto Rico|2.9396|-73.2063;Restrepo|4.2596|-73.5654;San Carlos de Guaroa|3.7106|-73.2423;San Juan de Arama|3.3737|-73.8758;San Juanito|4.4582|-73.6767;San Martín|3.7019|-73.6958;Uribe|3.2396|-74.3515;Villavicencio|4.1264|-73.6226;Vistahermosa|3.1256|-73.751',
+'Nariño':'Albán|1.475|-77.0807;Aldana|0.8824|-77.7006;Ancuya|1.2633|-77.5145;Arboleda|1.5034|-77.1355;Barbacoas|1.6717|-78.1376;Belén|1.5957|-77.0156;Buesaco|1.3815|-77.1565;Chachagüí|1.3605|-77.2819;Colón|1.6439|-77.0198;Consacá|1.2079|-77.4661;Contadero|0.9105|-77.5494;Cuaspud Carlosama|0.863|-77.7289;Cumbal|0.9064|-77.7925;Cumbitara|1.6472|-77.5786;Córdoba|0.8546|-77.5179;El Charco|2.4797|-78.1102;El Peñol|1.4536|-77.4385;El Rosario|1.7453|-77.3342;El Tablón de Gómez|1.4273|-77.0971;El Tambo|1.4079|-77.3908;Francisco Pizarro|2.0406|-78.6584;Funes|1.0012|-77.4489;Guachucal|0.9597|-77.7316;Guaitarilla|1.1296|-77.5498;Gualmatán|0.9197|-77.5687;Iles|0.9695|-77.5212;Imués|1.0551|-77.4963;Ipiales|0.8277|-77.6464;La Cruz|1.6013|-76.9705;La Florida|1.2975|-77.4029;La Llanada|1.4729|-77.5809;La Tola|2.399|-78.1897;La Unión|1.6002|-77.1313;Leiva|1.9345|-77.3061;Linares|1.3508|-77.524;Los Andes|1.4946|-77.5213;Magüí|1.7656|-78.1829;Mallama|1.141|-77.8645;Mosquera|2.5071|-78.453;Nariño|1.289|-77.358;Olaya Herrera|2.3475|-78.3258;Ospina|1.0584|-77.5661;Pasto|1.2124|-77.2788;Policarpa|1.6272|-77.4587;Potosí|0.8066|-77.573;Providencia|1.2378|-77.5968;Puerres|0.8851|-77.5042;Pupiales|0.8704|-77.636;Ricaurte|1.2125|-77.9952;Roberto Payán|1.6975|-78.2457;Samaniego|1.3354|-77.5943;San Andrés de Tumaco|1.8074|-78.7641;San Bernardo|1.5138|-77.0475;San Lorenzo|1.5034|-77.2154;San Pablo|1.6694|-77.014;San Pedro de Cartago|1.5516|-77.1194;Sandoná|1.2834|-77.4731;Santa Bárbara|2.4497|-77.9799;Santacruz|1.2226|-77.677;Sapuyes|1.0375|-77.6203;Taminango|1.5704|-77.2808;Tangua|1.0948|-77.3937;Túquerres|1.085|-77.6167;Yacuanquer|1.1159|-77.4002',
+'Norte de Santander':'Arboledas|7.643|-72.799;Bochalema|7.6122|-72.647;Bucarasica|8.0413|-72.8682;Chinácota|7.6031|-72.6012;Chitagá|7.1382|-72.6655;Convención|8.4704|-73.3372;Cucutilla|7.5396|-72.7728;Cáchira|7.7412|-73.049;Cácota|7.2687|-72.6421;Durania|7.7148|-72.6585;El Carmen|8.5106|-73.4467;El Tarra|8.5743|-73.0961;El Zulia|7.9386|-72.6047;Gramalote|7.9169|-72.7872;Hacarí|8.3215|-73.146;Herrán|7.5065|-72.4835;La Esperanza|7.6398|-73.3281;La Playa|8.2112|-73.24;Labateca|7.2984|-72.496;Los Patios|7.8332|-72.5056;Lourdes|7.9456|-72.8324;Mutiscua|7.3005|-72.7472;Ocaña|8.2486|-73.3561;Pamplona|7.3728|-72.6477;Pamplonita|7.4367|-72.6391;Puerto Santander|8.36|-72.4114;Ragonvalia|7.5779|-72.4767;Salazar|7.7737|-72.8131;San Calixto|8.4021|-73.2086;San Cayetano|7.8757|-72.6255;San José de Cúcuta|7.9057|-72.5082;Santiago|7.8659|-72.7162;Sardinata|8.0821|-72.8006;Silos|7.2047|-72.7571;Teorama|8.4381|-73.2871;Tibú|8.6399|-72.7345;Toledo|7.3077|-72.4819;Villa Caro|7.9142|-72.9736;Villa del Rosario|7.8477|-72.4698;Ábrego|8.0816|-73.2217',
+'Putumayo':'Colón|1.1901|-76.9726;Mocoa|1.1512|-76.6542;Orito|0.6636|-76.8733;Puerto Asís|0.5056|-76.4969;Puerto Caicedo|0.6878|-76.6061;Puerto Guzmán|0.9629|-76.4077;Puerto Leguízamo|-0.1923|-74.7818;San Francisco|1.1742|-76.8793;San Miguel|0.3435|-76.9122;Santiago|1.1471|-77.0026;Sibundoy|1.2003|-76.9178;Valle del Guamuez|0.4235|-76.9068;Villagarzón|1.0288|-76.6172',
+'Quindío':'Armenia|4.536|-75.6808;Buenavista|4.36|-75.7396;Calarcá|4.521|-75.6461;Circasia|4.6178|-75.6365;Córdoba|4.3925|-75.6879;Filandia|4.6743|-75.6584;Génova|4.2066|-75.7904;La Tebaida|4.4538|-75.7869;Montenegro|4.5651|-75.7498;Pijao|4.335|-75.7033;Quimbaya|4.6244|-75.7651;Salento|4.6372|-75.5708',
+'Risaralda':'Apía|5.1065|-75.9424;Balboa|4.9491|-75.9587;Belén de Umbría|5.2008|-75.8683;Dosquebradas|4.8331|-75.6754;Guática|5.3154|-75.799;La Celia|5.0028|-76.0032;La Virginia|4.8966|-75.8804;Marsella|4.9358|-75.7388;Mistrató|5.297|-75.8829;Pereira|4.805|-75.7197;Pueblo Rico|5.222|-76.0308;Quinchía|5.3405|-75.7304;Santa Rosa de Cabal|4.8763|-75.6233;Santuario|5.0749|-75.9646',
+'San Andrés y Providencia':'Providencia|13.3732|-81.3684;San Andrés|12.5781|-81.7072',
+'Santander':'Aguada|6.1624|-73.5231;Albania|5.7592|-73.9134;Aratoca|6.6944|-73.0179;Barbosa|5.9325|-73.616;Barichara|6.6341|-73.223;Barrancabermeja|7.0649|-73.8492;Betulia|6.8995|-73.2837;Bolívar|5.989|-73.7713;Bucaramanga|7.1165|-73.1326;Cabrera|6.5921|-73.2465;California|7.348|-72.9465;Capitanejo|6.5274|-72.6954;Carcasí|6.629|-72.6271;Cepitá|6.7535|-72.9735;Cerrito|6.8404|-72.6949;Charalá|6.2843|-73.1469;Charta|7.2808|-72.9688;Chima|6.3443|-73.3737;Chipatá|6.0625|-73.6371;Cimitarra|6.3209|-73.953;Concepción|6.7689|-72.6946;Confines|6.3573|-73.2406;Contratación|6.2906|-73.4744;Coromoro|6.295|-73.0408;Curití|6.6051|-73.0694;El Carmen de Chucurí|6.7|-73.5107;El Guacamayo|6.2451|-73.4969;El Peñón|6.0554|-73.8155;El Playón|7.4707|-73.2029;Encino|6.1374|-73.0987;Enciso|6.668|-72.6996;Floridablanca|7.0723|-73.0991;Florián|5.8047|-73.9714;Galán|6.6384|-73.2878;Girón|7.0704|-73.1668;Guaca|6.8766|-72.8563;Guadalupe|6.2458|-73.4193;Guapotá|6.3086|-73.3207;Guavatá|5.9543|-73.7009;Gámbita|5.946|-73.3442;Güepsa|6.025|-73.5751;Hato|6.544|-73.3084;Jesús María|5.8765|-73.7834;Jordán|6.7327|-73.0961;La Belleza|5.8593|-73.9655;La Paz|6.1785|-73.5896;Landázuri|6.2188|-73.8114;Lebrija|7.1134|-73.2195;Los Santos|6.7552|-73.1027;Macaravita|6.5066|-72.5931;Matanza|7.3232|-73.0156;Mogotes|6.4752|-72.9698;Molagavita|6.6743|-72.8092;Málaga|6.7031|-72.7321;Ocamonte|6.34|-73.1226;Oiba|6.2652|-73.2998;Onzaga|6.3441|-72.8168;Palmar|6.5378|-73.2911;Palmas del Socorro|6.4061|-73.2878;Piedecuesta|6.9972|-73.0548;Pinchote|6.5316|-73.1742;Puente Nacional|5.8784|-73.6776;Puerto Parra|6.6508|-74.0561;Puerto Wilches|7.3441|-73.8999;Páramo|6.4168|-73.1702;Rionegro|7.265|-73.1502;Sabana de Torres|7.3919|-73.4991;San Andrés|6.8115|-72.8489;San Benito|6.1267|-73.5091;San Gil|6.552|-73.1348;San Joaquín|6.4275|-72.8676;San José de Miranda|6.659|-72.7336;San Miguel|6.5753|-72.6441;San Vicente de Chucurí|6.8804|-73.411;Santa Bárbara|6.991|-72.9074;Santa Helena del Opón|6.3396|-73.6167;Simacota|6.4435|-73.3374;Socorro|6.4639|-73.2612;Suaita|6.1013|-73.4416;Sucre|5.9187|-73.791;Suratá|7.3666|-72.9842;Tona|7.2014|-72.967;Valle de San José|6.448|-73.1435;Vetas|7.3098|-72.871;Villanueva|6.6701|-73.1743;Vélez|6.0093|-73.6724;Zapatoca|6.8144|-73.268',
+'Sucre':'Buenavista|9.3198|-74.9728;Caimito|8.7893|-75.1171;Chalán|9.5454|-75.3127;Colosó|9.4942|-75.3533;Corozal|9.3187|-75.293;Coveñas|9.4028|-75.6802;El Roble|9.1006|-75.1984;Galeras|9.1604|-75.0496;Guaranda|8.4686|-74.5377;La Unión|8.854|-75.2761;Los Palmitos|9.3803|-75.2687;Majagual|8.5412|-74.6281;Morroa|9.3314|-75.3059;Ovejas|9.5272|-75.229;Palmito|9.3332|-75.5413;Sampués|9.1832|-75.3802;San Benito Abad|8.9301|-75.0311;San José de Toluviejo|9.4518|-75.4408;San Juan de Betulia|9.2731|-75.2436;San Luis de Sincé|9.2443|-75.146;San Marcos|8.6618|-75.1338;San Onofre|9.737|-75.5224;San Pedro|9.3963|-75.0636;Santiago de Tolú|9.5254|-75.5811;Sincelejo|9.3023|-75.3954;Sucre|8.8117|-74.7232',
+'Tolima':'Alpujarra|3.3915|-74.9329;Alvarado|4.5674|-74.9534;Ambalema|4.7827|-74.7644;Anzoátegui|4.6318|-75.0938;Armero|5.0307|-74.8844;Ataco|3.5906|-75.3825;Cajamarca|4.4388|-75.432;Carmen de Apicalá|4.1523|-74.7176;Casabianca|5.0785|-75.121;Chaparral|3.7229|-75.4808;Coello|4.2873|-74.8985;Coyaima|3.798|-75.1939;Cunday|4.0593|-74.6922;Dolores|3.5391|-74.8968;Espinal|4.1513|-74.8854;Falan|5.1231|-74.953;Flandes|4.2764|-74.8188;Fresno|5.1536|-75.0357;Guamo|4.031|-74.9681;Herveo|5.0802|-75.1772;Honda|5.2118|-74.757;Ibagué|4.4322|-75.1942;Icononzo|4.1765|-74.532;Lérida|4.862|-74.9107;Líbano|4.9204|-75.062;Melgar|4.2037|-74.6413;Murillo|4.8743|-75.171;Natagaima|3.6243|-75.0932;Ortega|3.9349|-75.2226;Palocabildo|5.1209|-75.0222;Piedras|4.544|-74.8781;Planadas|3.1979|-75.6442;Prado|3.7509|-74.9274;Purificación|3.8572|-74.9356;Rioblanco|3.5299|-75.6441;Roncesvalles|4.0116|-75.606;Rovira|4.239|-75.2406;Saldaña|3.9298|-75.0169;San Antonio|3.9141|-75.4801;San Luis|4.1337|-75.0958;San Sebastián de Mariquita|5.1997|-74.8893;Santa Isabel|4.7136|-75.0979;Suárez|4.0489|-74.8319;Valle de San Juan|4.1975|-75.1157;Venadillo|4.7179|-74.9293;Villahermosa|5.0305|-75.1177;Villarrica|3.9369|-74.6003',
+'Valle del Cauca':'Alcalá|4.675|-75.7798;Andalucía|4.1717|-76.1679;Ansermanuevo|4.795|-75.992;Argelia|4.7269|-76.1199;Bolívar|4.3378|-76.1836;Buenaventura|3.8757|-77.0107;Bugalagrande|4.2084|-76.1568;Caicedonia|4.3348|-75.8306;Calima|3.9337|-76.4841;Candelaria|3.4084|-76.3465;Cartago|4.7422|-75.9244;Dagua|3.6573|-76.6889;El Cairo|4.7609|-76.2216;El Cerrito|3.6842|-76.312;El Dovio|4.5105|-76.2371;El Águila|4.9061|-76.0428;Florida|3.3241|-76.2342;Ginebra|3.7242|-76.2681;Guacarí|3.7618|-76.3309;Guadalajara de Buga|3.9007|-76.299;Jamundí|3.2588|-76.5385;La Cumbre|3.6493|-76.568;La Unión|4.5339|-76.0997;La Victoria|4.5236|-76.0365;Obando|4.5757|-75.9747;Palmira|3.5315|-76.2988;Pradera|3.4198|-76.2418;Restrepo|3.8214|-76.5233;Riofrío|4.1569|-76.2883;Roldanillo|4.4136|-76.1523;San Pedro|3.9951|-76.2287;Santiago de Cali|3.4137|-76.5213;Sevilla|4.2707|-75.9316;Toro|4.6081|-76.0769;Trujillo|4.212|-76.3188;Tuluá|4.0854|-76.1977;Ulloa|4.7036|-75.7378;Versalles|4.575|-76.1992;Vijes|3.6987|-76.4418;Yotoco|3.8612|-76.3827;Yumbo|3.5401|-76.4999;Zarzal|4.3927|-76.0708',
+'Vaupés':'Carurú|1.0161|-71.3022;Mitú|1.2532|-70.2326;Pacoa|0.0207|-71.0043;Papunahua|1.9081|-70.7609;Taraira|-0.565|-69.6355;Yavaraté|0.6091|-69.2033',
+'Vichada':'Cumaribo|4.4464|-69.7955;La Primavera|5.4863|-70.4105;Puerto Carreño|6.1866|-67.4871;Santa Rosalía|5.1364|-70.8595'};
+/* Resumen regional de geología y agua subterránea por departamento (respaldo sin internet para todo el país).
+   Es contexto general orientativo, armado con el Mapa Geológico de Colombia (SGC) y el Estudio Nacional del Agua (IDEAM).
+   La roca exacta del punto la da el SGC (con señal) o la zona guardada para viajar. */
+const GEO_DEPTOS={
+'Amazonas':{geo:'Llanura amazónica de sedimentos terciarios (arcillas y arenas, como la Formación Pebas) y depósitos aluviales recientes de los ríos Amazonas, Caquetá y Putumayo. Al oriente afloran areniscas antiguas y rocas cristalinas del Escudo Guayanés.',agua:'El agua está en las arenas de los aluviones y de las terrazas, y en las capas arenosas terciarias. Suele ser blanda, algo ácida y con hierro. En las arcillas terciarias el caudal es bajo.'},
+'Antioquia':{geo:'Cordilleras Central y Occidental con rocas metamórficas, grandes cuerpos intrusivos (Batolito Antioqueño), rocas volcánicas y sedimentarias. En los valles hay depósitos de vertiente y aluviales; al norte (Urabá y Bajo Cauca) y al oriente (Magdalena Medio) hay llanuras de sedimentos.',agua:'En Urabá, Bajo Cauca y Magdalena Medio hay acuíferos en arenas y gravas. En la cordillera el agua se encuentra en la roca meteorizada (saprolito), en fracturas y en los depósitos de vertiente y de los ríos.'},
+'Arauca':{geo:'Llanura de la Orinoquía con depósitos aluviales cuaternarios y sedimentos terciarios. Al occidente, el piedemonte de la Cordillera Oriental con abanicos de gravas y arenas.',agua:'Buen potencial en las arenas y gravas aluviales y de los abanicos del piedemonte. El agua puede traer hierro; en zonas bajas hay capas de arcilla que separan los acuíferos.'},
+'Atlántico':{geo:'Rocas sedimentarias terciarias (arcillolitas, areniscas y calizas arrecifales) en las lomas, y depósitos cuaternarios del río Magdalena, de ciénagas y de playa en las partes bajas.',agua:'Acuíferos en las arenas aluviales y en areniscas terciarias. Cerca de la costa y de las ciénagas el agua tiende a ser salobre; en las arcillas el caudal es bajo.'},
+'Bogotá D.C.':{geo:'Sabana de Bogotá: depósitos de un antiguo lago (arcillas con capas de arena y turba, Formación Sabana) sobre rocas cretácicas. En los cerros afloran areniscas del Grupo Guadalupe y arcillolitas.',agua:'El acuífero más importante son las areniscas fracturadas del Grupo Guadalupe, en los cerros y en profundidad. Los depósitos del lago son muy arcillosos y dan poca agua; las capas arenosas intercaladas dan algo. El agua suele traer hierro.'},
+'Bolívar':{geo:'Al norte, rocas sedimentarias terciarias de los Montes de María y depósitos costeros; en el centro y sur, llanuras aluviales del Magdalena y La Mojana, y la Serranía de San Lucas con rocas ígneas y metamórficas.',agua:'Acuíferos en arenas aluviales y en areniscas terciarias (como Morroa). Cerca de la costa hay riesgo de agua salobre; en la Serranía de San Lucas el agua está en fracturas.'},
+'Boyacá':{geo:'Cordillera Oriental: rocas sedimentarias cretácicas y terciarias (areniscas, lutitas y calizas), macizos de rocas antiguas (Floresta y Santander) y altiplanos con depósitos de antiguos lagos. Al oriente, el piedemonte llanero.',agua:'El agua está en areniscas fracturadas (como Une y Guadalupe), en calizas y en los depósitos aluviales de los valles. En el piedemonte hay abanicos de gravas con buen potencial. Las lutitas dan poca agua.'},
+'Caldas':{geo:'Cordillera Central con rocas metamórficas, intrusivas y volcánicas, y depósitos de cenizas y flujos del Complejo Volcánico Ruiz–Tolima. Al oriente, el valle del Magdalena con sedimentos.',agua:'En la cordillera el agua está en los depósitos volcánicos (cenizas, flujos) y en fracturas, muchas veces como manantiales. En el valle del Magdalena hay acuíferos en arenas y gravas.'},
+'Caquetá':{geo:'Piedemonte de la Cordillera Oriental (abanicos y terrazas) y llanura amazónica con sedimentos terciarios y cuaternarios. Al occidente, rocas antiguas del Macizo de Garzón.',agua:'Buen potencial en gravas y arenas de los abanicos, terrazas y aluviones. En la llanura, las arenas terciarias dan agua; el agua puede traer hierro.'},
+'Casanare':{geo:'Llanura de la Orinoquía y piedemonte: grandes abanicos aluviales de gravas y arenas sobre sedimentos terciarios (como la Formación Guayabo).',agua:'De los mejores acuíferos del país en las gravas y arenas de los abanicos y de la llanura. El agua es generalmente dulce, a veces con hierro.'},
+'Cauca':{geo:'Cordilleras Central y Occidental con rocas volcánicas (Puracé), metamórficas e intrusivas. Popayán está sobre depósitos volcánicos (flujos y cenizas). Al sur, el valle del Patía con sedimentos; al occidente, la costa pacífica.',agua:'Acuíferos en los depósitos volcánicos de la meseta de Popayán, en los aluviones del Patía y del Cauca, y en fracturas. En la costa el agua puede ser salobre y con hierro.'},
+'Cesar':{geo:'Valle del Cesar con depósitos aluviales sobre rocas sedimentarias; la Sierra Nevada al norte y la Serranía del Perijá al oriente con rocas ígneas, metamórficas y sedimentarias.',agua:'El agua está en los aluviones del Cesar y del Ariguaní (en parte confinados) y en calizas del Perijá. En las sierras, en fracturas y depósitos de ladera.'},
+'Chocó':{geo:'Costa pacífica y serranías del Baudó y del Darién con rocas volcánicas (basaltos) y sedimentarias terciarias. Las llanuras del Atrato y del San Juan tienen depósitos aluviales.',agua:'Hay mucha lluvia y agua en los aluviones, pero suele traer hierro y materia orgánica. Cerca de la costa hay riesgo de agua salobre. En las rocas volcánicas el agua está en fracturas.'},
+'Córdoba':{geo:'Valles del Sinú y del San Jorge con depósitos aluviales cuaternarios, sobre rocas sedimentarias terciarias. Al sur, la serranía de San Jerónimo y el Nudo de Paramillo.',agua:'Acuíferos en el aluvión del Sinú y en areniscas terciarias. Hacia la costa el agua tiende a salinizarse. En las arcillas el caudal es bajo.'},
+'Cundinamarca':{geo:'Cordillera Oriental con areniscas, lutitas y calizas cretácicas y terciarias; la Sabana de Bogotá con depósitos de antiguos lagos; al occidente, el valle del Magdalena; al oriente, el piedemonte llanero.',agua:'Las areniscas del Grupo Guadalupe y los aluviones son los mejores acuíferos. En calizas el agua es dura. En las lutitas y en los depósitos arcillosos de la Sabana el caudal es bajo.'},
+'Guainía':{geo:'Escudo Guayanés: granitos y gneis muy antiguos, con cerros de areniscas (tepuyes) y aluviones de los ríos Inírida y Guainía.',agua:'En la roca sana casi no hay agua: se encuentra en la roca meteorizada y en fracturas, con caudales bajos. Los aluviones dan agua blanda y ácida.'},
+'Guaviare':{geo:'Transición entre la Orinoquía y la Amazonía: sedimentos terciarios y cuaternarios, con rocas antiguas del Escudo Guayanés y areniscas de la Serranía de La Lindosa.',agua:'Acuíferos en arenas aluviales y terciarias. En las rocas cristalinas el agua está en fracturas y en la capa meteorizada.'},
+'Huila':{geo:'Valle alto del Magdalena con rocas sedimentarias terciarias (Grupo Honda, Formación Gigante, con material volcánico) y cretácicas; las cordilleras con rocas ígneas y metamórficas.',agua:'Acuíferos en las formaciones Gigante y Honda, y en terrazas y aluviones del Magdalena. En las cordilleras, en fracturas.'},
+'La Guajira':{geo:'Alta Guajira con rocas antiguas y sedimentarias; Media y Baja Guajira con llanuras aluviales y sedimentos terciarios; la Sierra Nevada al sur.',agua:'Acuíferos en la llanura aluvial y en formaciones terciarias (Monguí, Castilletes). El agua es salobre en muchas zonas, sobre todo hacia la costa y en profundidad.'},
+'Magdalena':{geo:'Sierra Nevada de Santa Marta con rocas ígneas y metamórficas; llanura aluvial de la Zona Bananera y de la Ciénaga Grande; al sur, el valle del Magdalena con sedimentos.',agua:'Los mejores acuíferos están en los aluviones de la Zona Bananera y de los ríos que bajan de la Sierra. Hacia la Ciénaga y la costa el agua se saliniza; en la Sierra, el agua está en fracturas.'},
+'Meta':{geo:'Piedemonte de la Cordillera Oriental con grandes abanicos de gravas y arenas, y llanura de la Orinoquía con sedimentos terciarios y cuaternarios. Al sur, la Serranía de La Macarena.',agua:'Muy buen potencial en los abanicos y terrazas del piedemonte (Villavicencio, Granada) y en las arenas de la llanura. El agua puede traer hierro.'},
+'Nariño':{geo:'Cordillera con volcanes (Galeras, Azufral, Cumbal, Chiles): lavas, depósitos de cenizas y flujos piroclásticos. El altiplano de Túquerres e Ipiales está cubierto de cenizas. El valle del Patía tiene sedimentos y la costa pacífica (Tumaco) tiene depósitos aluviales, de playa y manglar.',agua:'En la zona andina el agua está en lavas fracturadas y en depósitos volcánicos permeables, muchas veces como manantiales; el resultado varía de un punto a otro. En el Patía hay acuíferos aluviales. En la costa hay riesgo de agua salobre y con hierro.'},
+'Norte de Santander':{geo:'Macizo de Santander con rocas metamórficas e ígneas; rocas sedimentarias cretácicas y terciarias; el valle de Cúcuta con depósitos aluviales; al norte, la cuenca del Catatumbo.',agua:'Acuíferos en los aluviones del Zulia y del Pamplonita, y en areniscas fracturadas. En las rocas cristalinas el agua está en fracturas.'},
+'Putumayo':{geo:'Piedemonte andino y llanura amazónica con sedimentos terciarios y cuaternarios; al occidente, el valle de Sibundoy con depósitos de un antiguo lago y la cordillera con rocas ígneas y volcánicas.',agua:'Buen potencial en gravas y arenas de los abanicos, terrazas y aluviones. En los depósitos del lago el agua puede ser escasa y con hierro.'},
+'Quindío':{geo:'Abanico de Armenia: depósitos de flujos de lodo y cenizas volcánicas que bajan de la Cordillera Central, sobre rocas metamórficas e ígneas.',agua:'El abanico (Glacis del Quindío) forma un acuífero de buena calidad en las capas de arena y grava volcánica. En la cordillera el agua está en fracturas.'},
+'Risaralda':{geo:'Cordilleras Central y Occidental; el abanico de Pereira–Dosquebradas de depósitos volcánicos; el valle del río Cauca al occidente.',agua:'Acuíferos en el abanico volcánico de Pereira y en los aluviones del Cauca y del Risaralda. En la cordillera, en fracturas.'},
+'San Andrés y Providencia':{geo:'San Andrés es de calizas de arrecife (Formación San Luis) sobre rocas más antiguas; Providencia es de rocas volcánicas.',agua:'En San Andrés el agua dulce forma una lámina delgada que flota sobre el agua de mar dentro de la caliza: es muy fácil que se salinice si se bombea mucho o se perfora hondo. En Providencia el agua está en fracturas.'},
+'Santander':{geo:'Cordillera Oriental y Macizo de Santander: rocas sedimentarias cretácicas (areniscas, calizas y lutitas como Tablazo y Rosablanca), mesetas como la de Los Santos y rocas cristalinas antiguas. Al occidente, el valle del Magdalena Medio.',agua:'En el Magdalena Medio hay acuíferos en arenas aluviales y terciarias. En la cordillera, en calizas (agua dura, a veces con cavidades) y en areniscas fracturadas.'},
+'Sucre':{geo:'Sabanas con rocas sedimentarias terciarias (areniscas de Morroa, Betulia) y depósitos cuaternarios; al norte el Golfo de Morrosquillo con depósitos costeros; al sur La Mojana.',agua:'El acuífero de Morroa es la principal fuente de agua de la región. En la costa hay riesgo de agua salobre; en La Mojana hay acuíferos aluviales con capas de arcilla.'},
+'Tolima':{geo:'Valle del Magdalena con el abanico de Ibagué (depósitos volcánicos), las formaciones Honda y Gualanday; la Cordillera Central con rocas metamórficas, intrusivas y los volcanes del Ruiz–Tolima y Machín.',agua:'Buenos acuíferos en el abanico de Ibagué, en la zona de Espinal y Guamo y en la Formación Honda. En la cordillera, en fracturas y depósitos volcánicos.'},
+'Valle del Cauca':{geo:'Valle del río Cauca relleno con depósitos aluviales de arenas, gravas y arcillas entre las cordilleras Central y Occidental; al occidente, la costa pacífica (Buenaventura).',agua:'El valle del Cauca tiene uno de los acuíferos más importantes del país, en las arenas y gravas aluviales. En la costa el agua puede ser salobre y con hierro.'},
+'Vaupés':{geo:'Escudo Guayanés: granitos y gneis muy antiguos, cerros de areniscas y aluviones de los ríos Vaupés y Apaporis.',agua:'En la roca sana casi no hay agua: se encuentra en la roca meteorizada y en fracturas. Los aluviones dan agua blanda y ácida.'},
+'Vichada':{geo:'Altillanura de la Orinoquía con sedimentos terciarios y cuaternarios; al oriente, rocas cristalinas del Escudo Guayanés (granito de Parguaza).',agua:'Acuíferos extensos en las arenas de la altillanura y de los aluviones. El agua suele ser ácida y con hierro. En el granito, solo en fracturas.'}};
+
+/* =====================================================================
+   v23 (2-dic-2026): el sitio se arma solo con las coordenadas
+   - municipio automático (cabecera más cercana sin señal; OpenStreetMap con señal)
+   - geología del SGC del punto + zona guardada para viajar (sin señal)
+   - resumen regional por departamento (todo el país)
+   - imagen satelital del informe automática
+   - pantalla "Nuevo sitio": coordenadas primero, luego el sondeo
+   ===================================================================== */
+const _MC={};
+function munisDe(dep){if(!MUNIS[dep])return[];if(!_MC[dep])_MC[dep]=MUNIS[dep].split(';').map(x=>{const p=x.split('|');return{n:p[0],lat:+p[1],lon:+p[2]}});return _MC[dep]}
+const normTx=t=>String(t||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();
+function kmEntre(a1,o1,a2,o2){const la=(a1+a2)/2*RAD;return Math.hypot((o1-o2)*111.32*Math.cos(la),(a1-a2)*110.574)}
+const xyKey=s=>(+s.lat).toFixed(5)+','+(+s.lon).toFixed(5);
+/** municipio cuya cabecera está más cerca (dentro del departamento, si se conoce) */
+function muniCercano(lat,lon,dep){const L=dep&&MUNIS[dep]?munisDe(dep):Object.keys(MUNIS).flatMap(munisDe);let b=null,dm=1e9;
+  for(const m of L){const d=kmEntre(lat,lon,m.lat,m.lon);if(d<dm){dm=d;b=m}}return b?{n:b.n,km:dm}:null}
+/** nombre oficial (DANE) que corresponde a un nombre suelto, p. ej. "Tumaco" → "San Andrés de Tumaco" */
+function muniOficial(n,dep){const q=normTx(n);if(!q)return '';const L=dep&&MUNIS[dep]?munisDe(dep):[];
+  const ex=L.find(m=>normTx(m.n)===q);if(ex)return ex.n;
+  const pa=L.filter(m=>{const k=normTx(m.n);return k.endsWith(' '+q)||k.startsWith(q+' ')||q.endsWith(' '+k)});return pa.length===1?pa[0].n:''}
+/** municipio con señal (OpenStreetMap). Solo cambia lo que puso la app, nunca lo que escribió el usuario. */
+async function muniOSM(s){if(!tieneXY(s)||(s.municipio&&!s.muniAuto)||navigator.onLine===false)return false;
+  if(s.muniAuto==='osm'&&s.muniXY===xyKey(s))return true;
+  try{const r=await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${(+s.lat).toFixed(6)}&lon=${(+s.lon).toFixed(6)}&zoom=10&accept-language=es`);
+    if(!r.ok)return false;const d=await r.json(),a=(d&&d.address)||{};if(a.country_code&&a.country_code!=='co')return false;
+    let n=a.county||a.municipality||a.city||a.town||a.village||'';n=String(n).replace(/^(municipio|distrito)( de)?\s+/i,'').trim();if(!n)return false;
+    if(s.municipio&&!s.muniAuto)return false;/* el usuario lo cambió mientras tanto */
+    s.municipio=muniOficial(n,s.depto)||n;s.muniAuto='osm';s.muniXY=xyKey(s);return true}catch(e){return false}}
+
+/* ---------- zonas guardadas para viajar (polígonos del SGC en el teléfono) ---------- */
+if(!Array.isArray(S.zonasSGC))S.zonasSGC=[];
+const ZONA_KM=20;
+function sgcJsonp(url,ms=30000){return new Promise((ok,ko)=>{const cb='_sgq'+Math.random().toString(36).slice(2),sc=document.createElement('script');
+  const fin=()=>{try{delete window[cb]}catch(e){window[cb]=null}sc.remove();clearTimeout(t)};
+  const t=setTimeout(()=>{fin();ko(new Error('timeout'))},ms);window[cb]=d=>{fin();ok(d)};sc.onerror=()=>{fin();ko(new Error('red'))};
+  sc.src=url+'&callback='+cb;document.body.appendChild(sc)})}
+function _corte(a,b,k,v){const t=(v-a[k])/((b[k]-a[k])||1e-12);return[a[0]+t*(b[0]-a[0]),a[1]+t*(b[1]-a[1])]}
+/** recorta un anillo [lon,lat] a la caja [x0,y0,x1,y1] (Sutherland–Hodgman) */
+function recortarAnillo(r,c){let out=r;const E=[[p=>p[0]>=c[0],0,c[0]],[p=>p[0]<=c[2],0,c[2]],[p=>p[1]>=c[1],1,c[1]],[p=>p[1]<=c[3],1,c[3]]];
+  for(const [den,k,v] of E){const inp=out;out=[];if(!inp.length)break;for(let i=0;i<inp.length;i++){const a=inp[i],b=inp[(i+1)%inp.length],ia=den(a),ib=den(b);
+    if(ia){out.push(a);if(!ib)out.push(_corte(a,b,k,v))}else if(ib)out.push(_corte(a,b,k,v))}}return out}
+const blobADataURL=bl=>new Promise((ok,ko)=>{const fr=new FileReader();fr.onload=()=>ok(fr.result);fr.onerror=ko;fr.readAsDataURL(bl)});
+/** zona guardada que cubre el punto, con al menos "margen" km hacia cada borde */
+function zonaQueCubre(lat,lon,margen=0){const dLa=margen/110.574,dLo=margen/(111.32*Math.cos(lat*RAD));
+  const z=S.zonasSGC.filter(z=>lat>=z.bbox[0]+dLa&&lat<=z.bbox[2]-dLa&&lon>=z.bbox[1]+dLo&&lon<=z.bbox[3]-dLo);
+  return z.sort((a,b)=>areaBox(a.bbox)-areaBox(b.bbox))[0]||null}
+async function descargarZona(lat,lon,km,sil){
+  if(navigator.onLine===false){if(!sil)toast('Necesitas señal para descargar la zona');return null}
+  const dLa=km/110.574,dLo=km/(111.32*Math.cos(lat*RAD)),b=[lat-dLa,lon-dLo,lat+dLa,lon+dLo],caja=[b[1],b[0],b[3],b[2]];
+  if(!sil){V.zonaCargando=true;render()}
+  try{const off=km>30?0.0012:0.0006;
+    const d=await sgcJsonp(`${SGC_BASE}/60/query?geometry=${caja.join(',')}&geometryType=esriGeometryEnvelope&inSR=4686&outSR=4686&spatialRel=esriSpatialRelIntersects&outFields=SIMBOLOUC,DESCRIPCION,EDAD,UGINTEGRADAS&returnGeometry=true&maxAllowableOffset=${off}&geometryPrecision=5&f=json`,60000);
+    if(!d||d.error||!Array.isArray(d.features))throw new Error('sgc');
+    const polys=[];for(const f of d.features){const a=f.attributes||{},rings=(((f.geometry||{}).rings)||[]).map(r=>recortarAnillo(r,caja)).filter(r=>r.length>=3).map(r=>r.map(p=>[Math.round(p[0]*1e5)/1e5,Math.round(p[1]*1e5)/1e5]));
+      if(rings.length)polys.push({sym:nzGeo(a.SIMBOLOUC),desc:nzGeo(a.DESCRIPCION),edad:nzGeo(a.EDAD),form:nzGeo(a.UGINTEGRADAS),r:rings})}
+    if(!polys.length)throw new Error('vacia');
+    const id='z'+uid();await FDB.put('zpol:'+id,{polys});
+    let img=false;try{const W=1400,H=Math.round(W*(b[2]-b[0])/(b[3]-b[1]));const r=await fetch(`${SGC_BASE}/export?bbox=${caja.join(',')}&bboxSR=4686&imageSR=4686&size=${W},${H}&format=jpg&transparent=false&dpi=96&f=image`);
+      if(r.ok){const u=await blobADataURL(await r.blob());if(String(u).indexOf('data:image')===0){await FDB.put('zimg:'+id,{data:u,w:W,h:H});img=true}}}catch(e){}
+    const dep=deptoDeCoord(lat,lon)||'',m=muniCercano(lat,lon,dep);
+    const z={id,bbox:b,km,lat,lon,fecha:new Date().toLocaleDateString('es-CO'),n:[m&&m.n,dep].filter(Boolean).join(', ')||'Zona sin nombre',polys:polys.length,img};
+    S.zonasSGC.push(z);saveNow();V.zonaCargando=false;if(!sil){render();toast('Zona guardada: '+z.n+' (unos '+km+' km a la redonda). Ya sirve sin señal.')}return z}
+  catch(e){V.zonaCargando=false;if(!sil){render();toast(e&&e.message==='timeout'?'El SGC no respondió a tiempo. Intenta otra vez en un rato.':'No se pudo descargar la zona. Revisa la señal (no la red SEV-Campo) e intenta otra vez.')}return null}}
+function dentroPoly(lon,lat,P){let n=0;for(const r of P.r)if(puntoEnAnillo(lon,lat,r))n++;return n%2===1}
+/** recorte del mapa de la zona centrado en el punto (igual que el recorte del SGC en línea) */
+async function recorteZona(z,lat,lon){const I=await FDB.get('zimg:'+z.id);if(!I||!I.data)return null;const b=z.bbox,hx=0.12,hy=0.11;
+  const k=Math.min(1,(lon-b[1])/hx,(b[3]-lon)/hx,(lat-b[0])/hy,(b[2]-lat)/hy);if(!(k>0.25))return null;
+  const im=await new Promise(ok=>{const i=new Image();i.onload=()=>ok(i);i.onerror=()=>ok(null);i.src=I.data});if(!im)return null;
+  const W=im.naturalWidth,H=im.naturalHeight,px=(lon-b[1])/(b[3]-b[1])*W,py=(b[2]-lat)/(b[2]-b[0])*H,w=2*hx*k*W/(b[3]-b[1]),h=2*hy*k*H/(b[2]-b[0]);
+  const sc=Math.min(1,1000/w),c=document.createElement('canvas');c.width=Math.round(w*sc);c.height=Math.round(h*sc);
+  c.getContext('2d').drawImage(im,px-w/2,py-h/2,w,h,0,0,c.width,c.height);
+  const u=await marcarCentro(c.toDataURL('image/jpeg',0.85));return{img:u,w:c.width,h:c.height}}
+/** geología del punto sacada de una zona guardada (sin señal) */
+async function geoDesdeZona(s){if(!tieneXY(s))return false;const lat=+s.lat,lon=+s.lon,z=zonaQueCubre(lat,lon);if(!z)return false;
+  const P=await FDB.get('zpol:'+z.id);if(!P||!P.polys)return false;const p=P.polys.find(q=>dentroPoly(lon,lat,q));if(!p)return false;
+  const g={sym:p.sym,desc:p.desc,edad:p.edad,form:p.form,muni:'',fecha:z.fecha,lat,lon,fuente:'zona',zona:z.n};
+  try{const r=await recorteZona(z,lat,lon);if(r){g.img=r.img;g.imw=r.w;g.imh=r.h}}catch(e){}
+  s.geoSGC=limpiaGeo(g);return true}
+const geoVigente=s=>{const g=s&&s.geoSGC;return!!(g&&tieneXY(s)&&Math.abs(g.lat-s.lat)<0.0005&&Math.abs(g.lon-s.lon)<0.0005)};
+
+/* ---------- todo junto: al poner coordenadas ---------- */
+const sitioActual=()=>V.view==='nsitio'?sitioTmp():cur();
+const _enCurso=new Set();
+async function cargarSitioAuto(s,forzar){if(!s||!tieneXY(s))return;
+  const key=(s.id||'')+'@'+xyKey(s);if(_enCurso.has(key))return;_enCurso.add(key);try{await _cargarSitio(s,forzar,key)}finally{_enCurso.delete(key)}}
+async function _cargarSitio(s,forzar,key){
+  autoSitio(s);if(!geoVigente(s))await geoDesdeZona(s);saveNow();render();
+  if(navigator.onLine===false){toast('Sin señal: ya puse el departamento y el municipio'+(geoVigente(s)?' y la geología de la zona guardada':'')+'. Con señal, la app trae lo demás sola.');return}
+  V.autoCarga={key,id:s.id,paso:'Consultando la geología del SGC…'};render();const fallos=[];
+  const paso=t=>{if(V.autoCarga){V.autoCarga.paso=t;render()}};
+  try{
+    if(forzar||!geoVigente(s)||s.geoSGC.fuente==='zona'){const ok=await buscarGeoSGC(s,true);if(!ok&&!geoVigente(s))fallos.push('la geología del SGC')}
+    paso('Buscando el municipio…');await muniOSM(s);
+    if(num(s.alt)==null||(s.altAuto&&s.altXY!==xyKey(s))){paso('Trayendo la altitud…');await traerAltitud(s,true)}
+    if(!zonaQueCubre(+s.lat,+s.lon,3)){paso('Guardando la zona para trabajar sin señal…');const z=await descargarZona(+s.lat,+s.lon,ZONA_KM,true);if(!z)fallos.push('la zona para viajar')}
+    const Es=Object.values(S.informes||{}).filter(E=>E&&Array.isArray(E.sevs)&&E.sevs.includes(s.id));
+    if(Es.length){paso('Poniendo la imagen satelital en el informe…');for(const E of Es)await fotosAuto(E,true)}
+  }catch(e){}
+  V.autoCarga=null;saveNow();render();
+  toast(fallos.length?'Listo, pero no se pudo traer '+fallos.join(' ni ')+'. Toca Actualizar más tarde.':'Datos del sitio listos y guardados')}
+/** imagen satelital del informe: se pone sola si no hay una puesta a mano */
+async function fotosAuto(E,sil){if(!E||V.satCargando)return;const sevs=sevsDe(E).filter(tieneXY);if(!sevs.length)return;
+  if(E.fotos.some(f=>f.cat==='sat'&&!f.autoSat))return;
+  const key=sevs.map(xyKey).join(';');if(E.satKey===key&&E.fotos.some(f=>f.autoSat))return;
+  if(navigator.onLine===false)return;
+  await traerSatelite(E,sil);if(E.fotos.some(f=>f.autoSat)){E.satKey=key;saveNow()}}
+function lineaAuto(s){const A=V.autoCarga;
+  if(A&&A.id===s.id)return`<div class="note info small">⏳ ${esc(A.paso)}</div>`;
+  if(navigator.onLine===false&&tieneXY(s)&&!geoVigente(s))return`<div class="note warn small">Sin señal. Cuando tengas señal la app trae sola la geología, el municipio, la altitud y la imagen satelital.</div>`;
+  return''}
+/* al abrir la pestaña Sitio (o el informe) con señal y sin datos, se cargan solos una vez por sesión */
+const _autoHecho=new Set();
+function autoAlMostrar(s){if(!s||!tieneXY(s)||navigator.onLine===false||V.autoCarga)return;const k=(s.id||'')+'@'+xyKey(s);if(_autoHecho.has(k)||_enCurso.has(k))return;
+  const falta=!geoVigente(s)||s.geoSGC.fuente==='zona'||!s.municipio||num(s.alt)==null||!zonaQueCubre(+s.lat,+s.lon,3);if(!falta)return;
+  _autoHecho.add(k);setTimeout(()=>cargarSitioAuto(s),50)}
+const _satHecho=new Set();
+function satAlMostrar(E,k){if(!E||_satHecho.has(k)||navigator.onLine===false)return;_satHecho.add(k);setTimeout(()=>fotosAuto(E,true).then(()=>{if(V.view==='estudio')render()}),80)}
+window.addEventListener('online',()=>{const s=V.view==='sondeo'&&V.tab==='sitio'?cur():V.view==='nsitio'?sitioTmp():null;if(s)cargarSitioAuto(s)});
+
+/* GPS del celular */
+function usarGPS(s){if(!s)return;if(!navigator.geolocation){toast('Este navegador no da la ubicación');return}
+  if(!window.isSecureContext){toast('La ubicación del celular solo funciona desde la app en internet (no desde 192.168.4.1). Copia las coordenadas de Google Maps.');return}
+  V.gpsBuscando=true;render();
+  navigator.geolocation.getCurrentPosition(p=>{V.gpsBuscando=false;s.lat=+p.coords.latitude.toFixed(6);s.lon=+p.coords.longitude.toFixed(6);s.prec=Math.round(p.coords.accuracy);s.gpsFecha=new Date().toLocaleString('es-CO');
+      saveNow();render();toast('Ubicación tomada (precisión de unos '+s.prec+' m)');cargarSitioAuto(s)},
+    e=>{V.gpsBuscando=false;render();toast(e&&e.code===1?'No diste permiso de ubicación. Actívalo para este sitio en el navegador.':'No se pudo tomar la ubicación. Sal a cielo abierto e intenta otra vez.')},
+    {enableHighAccuracy:true,timeout:25000,maximumAge:0})}
+
+/* ---------- pantalla "Nuevo sitio" ---------- */
+function sitioTmp(){if(!S.sitioTmp||typeof S.sitioTmp!=='object')S.sitioTmp={id:'sitio-tmp',lat:null,lon:null,depto:'',municipio:''};return S.sitioTmp}
+const SITIO_CAMPOS=['lat','lon','prec','gpsFecha','depto','deptoAuto','municipio','muniAuto','muniXY','alt','altAuto','altXY','geoSGC'];
+function vNSitio(){const T=sitioTmp(),ok=tieneXY(T);autoAlMostrar(T);
+  const cerca=ok?S.sondeos.filter(x=>tieneXY(x)&&kmEntre(+x.lat,+x.lon,+T.lat,+T.lon)<=1):[];
+  const D=DEPTOS[T.depto];
+  return barra('Nuevo sitio','Primero las coordenadas, después el sondeo',true)+`<main>
+  ${ayuda(`<ol><li>Pon las coordenadas del sitio: toca <b>Usar mi ubicación</b> si estás parado en el sitio, o pégalas desde Google Maps.</li>
+   <li>Con señal, la app trae sola el departamento, el municipio, la altitud, la geología del SGC y guarda la zona (unos ${ZONA_KM} km a la redonda) para trabajar sin señal.</li>
+   <li>Toca <b>Crear sondeo aquí</b>: el sondeo nace con todo eso. Puedes crear varios sondeos en el mismo sitio; luego afinas las coordenadas de cada uno en su pestaña <b>Sitio</b>.</li>
+   <li>Antes de viajar a una zona nueva, haz esto en la casa con señal: en el campo ya no la necesitas.</li></ol>`)}
+  ${cardCoords(T)}
+  ${ok?`<section class="card" style="display:flex;flex-direction:column;gap:6px"><b>📋 Datos del sitio</b>
+    <div class="small"><b>Departamento:</b> ${esc(T.depto||'—')}</div>
+    <div class="small"><b>Municipio:</b> ${esc(T.municipio||'—')}${T.muniAuto==='cerca'?' <span class="muted">(el de la cabecera más cercana; con señal se confirma)</span>':''}</div>
+    <div class="small"><b>Altitud:</b> ${T.alt!=null?fmtg(T.alt)+' m s.n.m.'+(T.altAuto?' <span class="muted">(aproximada)</span>':''):'—'}</div>
+    ${D?`<div class="small"><b>Autoridad ambiental:</b> ${esc(D.car)}</div>`:''}
+    ${D?D.prov.filter(c=>PROV[c]).map(c=>`<div class="small"><b>Provincia hidrogeológica:</b> ${esc(PROV[c].n)} (${c})</div>`).join(''):''}</section>`:''}
+  ${ok?cardGeoSGC(T)+tGeo(T):''}
+  <section class="card" style="display:flex;flex-direction:column;gap:10px"><b>➕ Crear sondeo en este sitio</b>
+    <p class="small muted" style="margin:0">El sondeo se crea con las coordenadas, el municipio, la altitud y la geología de este sitio. Después solo anotas las medidas.</p>
+    <button class="btn primary" data-a="nsCrear" ${ok?'':'disabled'}>Crear sondeo aquí</button>
+    ${cerca.length?`<div class="small"><b>Sondeos que ya tienes a menos de 1 km:</b></div><div class="list">${cerca.map(x=>`<button class="item" data-a="abrir" data-id="${x.id}"><div class="main"><b>${esc(x.nombre)}</b><div class="meta">${esc(x.fecha||'')}</div></div></button>`).join('')}</div>`:''}
+    ${ok?'<button class="btn" data-a="nsLimpiar">Empezar otro sitio</button>':''}</section></main>`}
+document.addEventListener('click',e=>{const t=e.target.closest('[data-a]');if(!t)return;const a=t.dataset.a;
+  if(a==='nsitio'){go({view:'nsitio'});return}
+  if(a==='nsCrear'){if(!tieneXY(sitioTmp())){toast('Primero pon las coordenadas');return}go({view:'editar',nuevo:true,desdeSitio:true});return}
+  if(a==='nsLimpiar'){confirmar('¿Empezar otro sitio? Los sondeos que ya creaste no se borran.','Empezar',()=>{S.sitioTmp=null;saveNow();render()});return}
+  if(a==='gpsAqui'){usarGPS(sitioActual());return}
+  if(a==='sitioAuto'){const s=sitioActual();if(s)cargarSitioAuto(s,true);return}
+  if(a==='zonaBajar'){const s=sitioActual();if(!s||!tieneXY(s)){toast('Primero pon las coordenadas');return}descargarZona(+s.lat,+s.lon,+t.dataset.km||ZONA_KM).then(z=>{if(z&&!geoVigente(s))geoDesdeZona(s).then(()=>{saveNow();render()})});return}
+  if(a==='zonasBorrar'){if(!S.zonasSGC.length){toast('No hay zonas guardadas');return}
+    confirmar('¿Borrar las '+S.zonasSGC.length+' zona(s) guardadas para viajar? La geología que ya quedó en cada sondeo no se borra.','Borrar',()=>{for(const z of S.zonasSGC){FDB.del('zpol:'+z.id);FDB.del('zimg:'+z.id)}S.zonasSGC=[];saveNow();render()});return}});
+
+/* ---------- conclusiones: el sondeo cruzado con la geología del sitio ---------- */
+/** clase de roca del sitio y textos de apoyo (null si no hay ningún dato de geología) */
+function geoContexto(sevs){const conG=sevs.filter(x=>x.geoSGC&&(x.geoSGC.sym||x.geoSGC.desc));const g=conG.length?conG[0].geoSGC:null;
+  const h=g?hidroSitio(g):null,s0=sevs[0]||{},dep=s0.depto||'',D=DEPTOS[dep],provs=D?D.prov.map(c=>PROV[c]&&Object.assign({c},PROV[c])).filter(Boolean):[];
+  const zr=tieneXY(s0)?geoBuscar(+s0.lat,+s0.lon):null,gd=GEO_DEPTOS[dep];
+  const distintos=new Set(conG.map(x=>x.geoSGC.sym||x.geoSGC.desc)).size>1;
+  if(!g&&!provs.length&&!zr&&!gd)return null;return{g,h,dep,D,provs,zr,gd,distintos}}
+/** cómo se lee cada clase de capa según la roca del sitio */
+function descGeo(cl,h){const k=h&&h.k;
+  if(k==='cristalina'){if(cl==='favorable')return'roca meteorizada o fracturada, posiblemente con agua';if(cl==='resistivo')return'roca poco alterada o con pocas fracturas';if(cl==='roca')return'roca sana (granito, gneis o esquisto), sin agua'}
+  if(k==='volcanica'){if(cl==='favorable')return'lava fracturada, toba o ceniza permeable, posiblemente con agua';if(cl==='resistivo')return'lava o toba compacta, poco fracturada';if(cl==='roca')return'roca volcánica sana o seca'}
+  if(k==='carbonatada'){if(cl==='favorable')return'caliza fracturada o con cavidades, posiblemente con agua';if(cl==='roca'||cl==='resistivo')return'caliza compacta'}
+  if(k==='costero'&&cl==='salobre')return'muy conductor: probable agua salobre o salada (o arcilla marina)';
+  if(k==='fina'&&(cl==='conductor'||cl==='salobre'))return'arcillolita, lodolita o arcilla (poca agua)';
+  return DESC_CL[cl]}
+const GEO_LEE={
+ aluvial:{espera:'arenas y gravas con agua (resistividad intermedia) entre capas de arcilla (resistividad baja)',si:'La capa favorable que muestra el sondeo es lo que se espera en depósitos de río: arena y grava con agua.',no:'En depósitos de río se esperaría alguna capa de arena o grava con agua; el sondeo no la muestra, así que en este punto puede predominar la arcilla.'},
+ cuaternario:{espera:'capas de arena con agua alternadas con arcillas',si:'La capa favorable coincide con lo que se espera en depósitos recientes: arena con agua.',no:'En depósitos recientes se esperaría alguna capa arenosa con agua; el sondeo no la muestra en este punto.'},
+ coluvial:{espera:'capas irregulares de bloques, arena y arcilla, con agua local',si:'La capa favorable es coherente con depósitos de ladera, aunque estos cambian mucho de un punto a otro.',no:'Los depósitos de ladera dan poca agua y muy local; el sondeo concuerda con eso.'},
+ clastica:{espera:'areniscas o conglomerados con agua (resistividad media) entre capas de arcilla',si:'La capa favorable concuerda con areniscas o conglomerados saturados.',no:'En areniscas se esperaría alguna capa con agua; el sondeo no la muestra en este punto (puede haber más arcilla o roca muy cementada).'},
+ fina:{espera:'arcillas y lodolitas (resistividad baja) con poca agua',si:'La capa favorable sería un lente de arena dentro de rocas arcillosas: es un buen hallazgo, pero suele ser delgado y de extensión limitada.',no:'El sondeo concuerda con rocas arcillosas: dan poca agua.'},
+ carbonatada:{espera:'caliza compacta (muy resistiva) con zonas fracturadas o cavidades más conductoras',si:'La capa menos resistiva dentro de la caliza indica fracturas o cavidades con agua: es lo que se busca en calizas.',no:'El sondeo muestra caliza compacta: el agua en calizas va por fracturas que un SEV puede no ver.'},
+ cristalina:{espera:'roca sana muy resistiva, con agua solo en la capa meteorizada de encima y en fracturas',si:'La capa de resistividad intermedia se interpreta como roca meteorizada o fracturada: allí está el agua en este tipo de roca, con caudales bajos a moderados.',no:'El sondeo concuerda con roca cristalina sana: casi no hay agua.'},
+ volcanica:{espera:'lavas y tobas con agua en las partes fracturadas o porosas; resultado muy variable',si:'La capa favorable concuerda con lava fracturada o toba permeable con agua. En rocas volcánicas el caudal cambia mucho de un punto a otro.',no:'El sondeo no muestra zonas fracturadas con agua; en rocas volcánicas eso puede cambiar a pocos metros.'},
+ costero:{espera:'arenas con agua dulce encima y agua salobre o arcilla marina más abajo',si:'Hay una capa favorable, pero en zona costera el agua dulce suele ser una capa delgada encima de agua salobre.',no:'El sondeo no muestra agua dulce clara; en zona costera las capas muy conductoras suelen ser agua salobre.'}};
+function conclGeo(K,C,b){const out=[];if(!K)return out;const{g,h,provs,zr,gd}=K;
+  let t='Contexto geológico del sitio: ';
+  if(g){t+=`según el Servicio Geológico Colombiano (Mapa Geológico de Colombia 2015)${g.fuente==='zona'?', tomado de la zona guardada en el equipo,':''} en el punto aflora${g.sym?' la unidad '+g.sym:''}${g.desc?' ('+g.desc.replace(/\.$/,'')+')':''}${g.edad?', de edad '+g.edad:''}.`;if(h)t+=` Por su tipo de roca corresponde a ${h.n.toLowerCase()}, con potencial para agua ${h.niv.toLowerCase()}: ${h.tipo.charAt(0).toLowerCase()+h.tipo.slice(1).replace(/\.$/,'')}.`}
+  else if(zr)t+=`${zr.n}: ${zr.geo}`;else if(gd)t+=gd.geo;
+  if(provs.length)t+=` Provincia hidrogeológica ${provs.map(p=>p.n+' ('+p.c+')').join(' y ')}.`;
+  out.push(t);if(K.distintos)out.push('Los sondeos no caen todos sobre la misma unidad del mapa geológico: compara cada uno con la roca de su propio punto.');
+  if(h&&GEO_LEE[h.k]){const L=GEO_LEE[h.k],hay=C.some(c=>c.P);
+    let c2=`Comparación del sondeo con la geología: en este tipo de roca se espera encontrar ${L.espera}. `+(hay?L.si:L.no);
+    const conc=(hay&&h.k!=='fina')||(!hay&&['cristalina','fina','coluvial'].includes(h.k));
+    c2+=conc?' El sondeo concuerda con la geología de la zona, lo que da más confianza a la interpretación.':' Revisa en campo (pozos vecinos, afloramientos, cauces) antes de decidir, porque la lectura depende de qué roca haya realmente bajo el punto.';
+    if(h.k==='costero'&&C.some(c=>c.L.some(l=>l.cl==='salobre'&&l.top<c.zmax)))c2+=' Las capas muy conductoras deben tomarse como probable agua salobre.';
+    out.push(c2)}
+  const pv=provs.length===1?provs[0]:null;if(pv&&pv.agua)out.push(`Calidad del agua esperada en la región (IDEAM, Estudio Nacional del Agua): ${pv.agua}`);
+  return out}
+function recomGeo(K,b){const r=[];const k=K&&K.h&&K.h.k;if(!k)return r;
+  if(k==='cristalina')r.push('Por ser roca cristalina, el pozo debe atravesar toda la capa meteorizada y entrar unos metros en la zona fracturada; se perfora con rotopercusión (martillo). Espera caudales bajos a moderados y ranura la tubería solo frente a las zonas fracturadas con agua.');
+  if(k==='volcanica')r.push('En roca volcánica el agua va por fracturas y capas porosas que cambian mucho de un punto a otro: si hay dudas, haz otro SEV a unos metros y perfora donde la capa favorable sea más gruesa. Anota a qué profundidad aparecen las fracturas con agua al perforar.');
+  if(k==='carbonatada')r.push('En calizas el agua corre por fracturas y cavidades: al perforar pueden presentarse pérdidas de lodo o caídas de la broca, que indican zonas con agua. El agua será dura (mucho calcio) y muy vulnerable a contaminación: protege bien la boca del pozo.');
+  if(k==='costero')r.push('Por estar en zona costera, no profundizar el pozo hasta las capas muy conductoras, bombear con caudal moderado (para no jalar agua salada) y medir la conductividad del agua mientras se perfora y en la prueba de bombeo.');
+  if(k==='fina')r.push('En rocas arcillosas las capas con agua son delgadas: ranura la tubería solo frente a ellas y espera caudales bajos. Un aljibe puede rendir más que un pozo profundo si el agua está somera.');
+  if(k==='aluvial'||k==='cuaternario'||k==='clastica')r.push('En este tipo de depósito, ranura la tubería frente a las capas de arena y grava con agua y pon un buen filtro de grava, para que el pozo no saque arena.');
+  if(k==='coluvial')r.push('Los depósitos de ladera cambian mucho de un punto a otro: confirma con otro SEV cercano antes de perforar y espera un caudal moderado.');
+  return r}
+
+function tSitio(s){autoAlMostrar(s);return cardCoords(s)+(typeof tGeo==='function'?tGeo(s):'')+(typeof cardGeoSGC==='function'?cardGeoSGC(s):'')+tSitio0(s)}
 function tSitio0(s){
   const dep=s.depto||'',D=DEPTOS[dep],zc=zonaCercana(s),z=zonaDe(s),mus=dep?munsDe(dep):[];
   const ar=num(s.ec)>0?archie(num(s.ec)):null;
@@ -2662,7 +2989,8 @@ function tSitio0(s){
       ${PROV[c].rho?`<div class="small"><b>Resistividades reportadas:</b> ${esc(PROV[c].rho)}</div>`:''}</div>`).join(''):'';
   return `${ayuda(`<ol><li><b>Sitio</b>: elige el <b>departamento</b> y el <b>municipio</b> donde se hace el sondeo (si el municipio no está en la lista, escríbelo).</li>
     <li>Se muestra el <b>contexto hidrogeológico oficial</b> (IDEAM, Estudio Nacional del Agua 2014) y la autoridad ambiental, para orientar la interpretación. Para el detalle, abre el mapa geológico del SGC. Ese contexto es <b>regional</b>: depende del departamento, no del punto.</li>
-    <li><b>Geología del SGC en este punto</b> (necesita coordenadas e internet): toca <b>Traer geología del SGC</b> una sola vez, en la casa. La app guarda la roca que reporta el Servicio Geológico en tu punto, su edad y su mapa, y también la altitud si el sondeo no la tenía. Queda guardado: después funciona <b>sin señal</b>. Con eso el informe agrega el bloque <b>Hidrogeología del sitio</b>: qué tipo de roca hay, su potencial para agua, la calidad probable y cómo leer el SEV. Es una estimación general por tipo de roca; no reemplaza un estudio hidrogeológico ni una prueba de bombeo. Si cambias las coordenadas, vuelve a tocar <b>Actualizar datos del sitio</b>.</li>
+    <li><b>Todo se carga solo</b>: al poner las coordenadas con señal, la app trae el departamento, el municipio, la altitud, la geología del SGC, la imagen satelital del informe y guarda la zona (unos 20 km) para trabajar sin señal. Sin señal pone el departamento y el municipio de la cabecera más cercana, y la geología si la zona ya estaba guardada.</li>
+    <li><b>Geología del SGC en este punto</b>: si quieres repetir la consulta, toca <b>Actualizar datos del sitio</b>. La app guarda la roca que reporta el Servicio Geológico en tu punto, su edad y su mapa, y también la altitud si el sondeo no la tenía. Queda guardado: después funciona <b>sin señal</b>. Con eso el informe agrega el bloque <b>Hidrogeología del sitio</b>: qué tipo de roca hay, su potencial para agua, la calidad probable y cómo leer el SEV. Es una estimación general por tipo de roca; no reemplaza un estudio hidrogeológico ni una prueba de bombeo. Si cambias las coordenadas, vuelve a tocar <b>Actualizar datos del sitio</b>.</li>
     <li><b>Agua de la zona</b>: si mides la conductividad del agua de un pozo o aljibe cercano (conductivímetro, µS/cm), la app calcula con la ley de Archie la resistividad esperada de una arena saturada con esa agua.</li>
     <li><b>Tabla de materiales</b>: elige la tabla con la que se nombran las capas. Puedes crear una calibrada para esta zona con los datos de pozos.</li></ol>`)}
   <section class="card" style="display:flex;flex-direction:column;gap:10px"><b>Sitio y contexto regional</b>
@@ -2748,7 +3076,7 @@ function copiarTexto(txt,ta){const done=()=>toast('Copiado. Pégalo en el Bloc d
   else if(ta){ta.select();try{document.execCommand('copy');done()}catch(_){toast('Selecciona y copia el texto')}}}
 
 function render(){
-  const html={lista:vLista,editar:vEditar,sondeo:vSondeo,medida:vMedida,importar:vImportar,perfil:vPerfil,zonas:vZonas,calib:vCalib,guia:vGuia,estudio:vEstudio,pasos:vPasos,equipo:vEquipo}[V.view]();$('#app').innerHTML=html;
+  const html={nsitio:vNSitio,lista:vLista,editar:vEditar,sondeo:vSondeo,medida:vMedida,importar:vImportar,perfil:vPerfil,zonas:vZonas,calib:vCalib,guia:vGuia,estudio:vEstudio,pasos:vPasos,equipo:vEquipo}[V.view]();$('#app').innerHTML=html;
   if(V.view==='medida'){actualizarRes();const s=cur(),first=s.modo==='r'?$('#inR'):s.modo==='rho'?$('#inRHO'):$('#inI');if(first&&!first.value)first.focus({preventScroll:true})}
   if(V.view==='sondeo'&&V.tab==='capas'&&cur()&&cur().modelo&&!RESTORE[V.sid])RESTORE[V.sid]=clone(cur().modelo);
   eqIniciar()}
@@ -2836,8 +3164,8 @@ document.addEventListener('change',e=>{
     const v=num(t.value);if(!(v>0)){toast('Escribe un número mayor que cero');render();return}
     s.ipi[t.dataset.ipik==='rho'?'rho':'h'][+t.dataset.ipil]=v;saveNow();render();return}
   if(t.dataset&&t.dataset.ubic){const s=cur(),k=t.dataset.ubic;
-    if(k==='municipio'||k==='municipioTxt'){const v=t.value.trim();if(k==='municipio'||v)s.municipio=v;saveNow();render();return}
-    if(k==='ec'){const v=num(t.value);s.ec=v>0?v:null}else if(k==='depto'){if(s.depto!==t.value)s.municipio='';s.depto=t.value}else s[k]=t.value||(k==='zonaId'?'general':'');
+    if(k==='municipio'||k==='municipioTxt'){const v=t.value.trim();if(k==='municipio'||v){s.municipio=v;s.muniAuto=null}saveNow();render();return}
+    if(k==='ec'){const v=num(t.value);s.ec=v>0?v:null}else if(k==='depto'){if(s.depto!==t.value){s.municipio='';s.muniAuto=null}s.depto=t.value;s.deptoAuto=false}else s[k]=t.value||(k==='zonaId'?'general':'');
     saveNow();render();return}
   if(t.dataset&&t.dataset.zc){const z=S.zonas.find(x=>x.id===V.zonaEd);if(!z)return;const k=t.dataset.zc;
     z[k]=t.value.trim();saveNow();if(k!=='fuente')render();return}

@@ -439,6 +439,7 @@ function vLista(){
   <button class="btn" data-a="equipo">📡 Equipo digital (en vivo, ajustes y calibración)</button>
   <button class="btn" data-a="guia">📘 Guía de uso (todas las funciones)</button>
   ${ed?'<div class="note info small">Modo edición: usa los botones de cada sondeo. Toca <b>Listo</b> para terminar.</div>':''}
+  ${S.sondeos.length?`<button class="btn${ed?' primary':''}" data-a="editLista">${ed?'✓ Listo (terminar de editar)':'✏️ Editar, ordenar o borrar sondeos'}</button>`:''}
   <section class="card"><div class="list">${items||'<div class="empty">Todavía no hay sondeos. Crea uno o impórtalo.</div>'}</div></section></main>`}
 
 /* ---------- crear / editar ---------- */
@@ -816,7 +817,7 @@ function vCapas(s){
     <div class="tabla-wrap"><table class="lay"><thead><tr><th>N</th><th>ρ (Ω·m)</th><th>h (m)</th><th>d (m)</th><th>Alt (m)</th></tr></thead><tbody>${filas}</tbody></table></div>
     <div class="card" style="background:var(--bg);display:flex;flex-direction:column;gap:8px;padding:12px">
       <div class="hdr"><b>Capa ${i+1} seleccionada</b><span class="small muted">${i<N-1?`de ${fmt(top,2)} a ${fmt(zs[i],2)} m`:`desde ${fmt(top,2)} m hacia abajo`}</span></div>
-      <div class="small">Posible: ${materialDe(s,M.rho[i])}</div>
+      <div class="small">Posible: ${materialDe(s,M.rho[i],top,i<N-1?zs[i]:Infinity)}</div>
       ${eq?`<div class="note info small">${eq.txt}</div>`:''}
       <div class="row" style="gap:8px">
         <button class="btn sm" data-a="dividir" ${dis}>Dividir</button>
@@ -923,7 +924,11 @@ function datosPerfil(linea){
   let dmax=10;for(const o of col){const zs=espesores(o.s.modelo);dmax=Math.max(dmax,(zs[zs.length-1]||5)*1.4)}
   let rmin=Infinity,rmax=0;for(const o of col)for(const r of o.s.modelo.rho){rmin=Math.min(rmin,r);rmax=Math.max(rmax,r)}
   const lr0=Math.log10(rmin),lr1=Math.log10(rmax)+(rmax===rmin?1:0),tC=r=>(Math.log10(r)-lr0)/(lr1-lr0);
+  col.forEach(o=>{const d=datosInv(o.s);o.zc=d.length?Math.max(...d.map(x=>x.ab))/2:null});
   return{col,dmax,rmin,rmax,tC}}
+/** cota (o profundidad negativa) del límite confiable (AB/2 ÷ 2) en la posición x del perfil */
+function limPerfil(D,x,usaAlt){const c=D.col.filter(o=>o.zc!=null);if(!c.length)return null;const zl=o=>(usaAlt?(num(o.s.alt)||0):0)-o.zc;
+  if(c.length===1||x<=c[0].x)return zl(c[0]);if(x>=c[c.length-1].x)return zl(c[c.length-1]);let j=0;while(j<c.length-2&&x>c[j+1].x)j++;const a=c[j],b=c[j+1],w=b.x>a.x?(x-a.x)/(b.x-a.x):0;return zl(a)*(1-w)+zl(b)*w}
 /* Para cada x entre dos sondeos y cada profundidad: mezcla logarítmica de los dos modelos (o borde de capa interpolado si tienen igual número de capas) */
 function rhoInterp(D,x,z,usaAlt){const c=D.col;let j=0;while(j<c.length-2&&x>c[j+1].x)j++;
   const a=c[j],b=c[Math.min(j+1,c.length-1)],w=b.x>a.x?Math.max(0,Math.min(1,(x-a.x)/(b.x-a.x))):0;
@@ -944,7 +949,7 @@ function svgPerfil(D,usaAlt,modo){
   // sección interpolada
   if(modo==='sec'&&col.length>1){let sec='';const nx=64,nz=60;for(let i=0;i<nx;i++){const x0=xMin+span*i/nx,x1=xMin+span*(i+1)/nx,xm=(x0+x1)/2;
       for(let k=0;k<nz;k++){const z0=top-(top-bot)*k/nz,z1=top-(top-bot)*(k+1)/nz,zm=(z0+z1)/2,r=rhoInterp(D,xm,usaAlt?zm:-zm,usaAlt);if(r==null)continue;
-        const c=colorRho(D.tC(r));sec+=`<rect x="${X(x0).toFixed(1)}" y="${Y(z0).toFixed(1)}" width="${(X(x1)-X(x0)+0.8).toFixed(1)}" height="${(Y(z1)-Y(z0)+0.8).toFixed(1)}" fill="${c.rgb}"/>`}}g+=`<g opacity=".62">${sec}</g>`}
+        const c=colorRho(D.tC(r)),lz=limPerfil(D,xm,usaAlt),bajo=lz!=null&&zm<lz;sec+=`<rect x="${X(x0).toFixed(1)}" y="${Y(z0).toFixed(1)}" width="${(X(x1)-X(x0)+0.8).toFixed(1)}" height="${(Y(z1)-Y(z0)+0.8).toFixed(1)}" fill="${c.rgb}"${bajo?' fill-opacity=".35"':''}/>`}}g+=`<g opacity=".62">${sec}</g>`}
   for(let z=Math.ceil(bot/step)*step;z<=top+1e-9;z+=step){const y=Y(z);g+=`<line x1="${L}" x2="${L+w}" y1="${y}" y2="${y}" stroke="var(--line)" stroke-width=".6"/><text x="${L-6}" y="${y+3.5}" font-size="10.5" text-anchor="end" fill="var(--muted)">${fmtg(+(usaAlt?z:Math.abs(z)).toPrecision(4))}</text>`}
   // líneas de correlación (si los vecinos tienen el mismo número de capas)
   for(let k=1;k<col.length;k++){const a=col[k-1],b=col[k];if(a.s.modelo.rho.length!==b.s.modelo.rho.length)continue;const ta=espesores(a.s.modelo),tb=espesores(b.s.modelo),za=usaAlt?(num(a.s.alt)||0):0,zb=usaAlt?(num(b.s.alt)||0):0;
@@ -953,11 +958,15 @@ function svgPerfil(D,usaAlt,modo){
     M.rho.forEach((r,k)=>{const zt=z0-(k?zs[k-1]:0),zb=k<zs.length?z0-zs[k]:bot,y1=Y(zt),y2=Y(Math.max(zb,bot)),c=colorRho(D.tC(r));
       g+=`<rect x="${x.toFixed(1)}" y="${y1.toFixed(1)}" width="${cw.toFixed(1)}" height="${Math.max(0.5,y2-y1).toFixed(1)}" fill="${c.rgb}" stroke="var(--surface)" stroke-width=".8"/>`;
       if(y2-y1>13&&cw>=24)g+=`<text x="${(x+cw/2).toFixed(1)}" y="${((y1+y2)/2+3.5).toFixed(1)}" font-size="${cw<34?8.5:10}" text-anchor="middle" fill="${c.oscuro?'#fff':'#111'}">${labLog(+r.toPrecision(2))}</text>`});
+    if(o.zc!=null){const yl=Y(Math.max(z0-o.zc,bot));if(Y(bot)-yl>1)g+=`<rect x="${x.toFixed(1)}" y="${yl.toFixed(1)}" width="${cw.toFixed(1)}" height="${(Y(bot)-yl).toFixed(1)}" fill="var(--surface)" fill-opacity=".55"/>`}
     const yTop=Y(z0),yBot=Y(bot);g+=`<rect x="${x.toFixed(1)}" y="${yTop.toFixed(1)}" width="${cw.toFixed(1)}" height="${(yBot-yTop).toFixed(1)}" fill="none" stroke="${o.c}" stroke-width="2.2"/>`;
     const nm=o.s.nombre.length>12?o.s.nombre.slice(0,11)+'…':o.s.nombre;
     g+=`<path d="M${(X(o.x)-6).toFixed(1)} ${T-20} L${(X(o.x)+6).toFixed(1)} ${T-20} L${X(o.x).toFixed(1)} ${T-10} Z" fill="${o.c}"/><text x="${X(o.x).toFixed(1)}" y="${T-25}" font-size="10" font-weight="700" text-anchor="middle" fill="${o.c}">${esc(nm)}</text>`;
     if(col.length>1)g+=`<text x="${X(o.x).toFixed(1)}" y="${T+h+14}" font-size="10" text-anchor="middle" fill="var(--muted)">${fmtg(o.x)}${o.auto?'*':''}</text>`}
   if(usaAlt&&col.length>1)g+=`<polyline points="${col.map(o=>X(o.x).toFixed(1)+','+Y(num(o.s.alt)||0).toFixed(1)).join(' ')}" fill="none" stroke="#8B5A2B" stroke-width="2.6" stroke-linejoin="round"/>`;
+  {const cz=col.filter(o=>o.zc!=null);if(cz.length){const pts=cz.length===1?[[L,limPerfil(D,cz[0].x,usaAlt)],[L+w,limPerfil(D,cz[0].x,usaAlt)]]:cz.map(o=>[X(o.x),limPerfil(D,o.x,usaAlt)]);
+    g+=`<polyline points="${pts.map(([px,z])=>px.toFixed(1)+','+Y(Math.max(z,bot)).toFixed(1)).join(' ')}" fill="none" stroke="#555" stroke-width="1.4" stroke-dasharray="6 4"/>`;
+    g+=`<text x="${L+4}" y="${T+h-4}" font-size="9.5" fill="var(--muted)">Bajo la línea gris punteada: menos confiable</text>`}}
   let bar='';const bw=w-110,by=H-24;for(let k=0;k<40;k++){bar+=`<rect x="${(L+30+bw*k/40).toFixed(1)}" y="${by}" width="${(bw/40+0.5).toFixed(1)}" height="10" fill="${colorRho(k/39).rgb}"/>`}
   bar+=`<text x="${L+26}" y="${by+9}" font-size="10" text-anchor="end" fill="var(--muted)">${labLog(+D.rmin.toPrecision(2))}</text><text x="${L+34+bw}" y="${by+9}" font-size="10" fill="var(--muted)">${labLog(+D.rmax.toPrecision(2))} Ω·m</text>`;
   return`<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Corte de resistividades del perfil">
@@ -987,8 +996,30 @@ function cardTerreno(D,usaAlt){const T0=datosTerreno(D),sinAlt=D.col.filter(o=>n
   return `<section class="card" style="display:flex;flex-direction:column;gap:8px"><b>⛰ Perfil del terreno</b>${svgTerreno(T0)}
    <div class="small">Desnivel entre los extremos: <b>${fmt(Math.abs(T0.desn),1)} m</b> ${T0.desn>=0?'(sube':'(baja'} en ${fmtg(T0.span)} m de línea, pendiente media de <b>${fmt(Math.abs(T0.pend),1)} %</b>).</div>
    <div class="small muted">Esta franja está a escala vertical ampliada para que se vea el relieve. En la sección de arriba, con ${fmtg(Math.round(D.dmax))} m de profundidad, unos pocos metros de desnivel casi no se notan.${usaAlt?'':' Cambia el eje a <b>Altitud</b> para ver la sección sobre el terreno.'}</div>${aviso}</section>`}
+/** v24b: lectura automática del perfil 2D (usa las mismas reglas que el informe) */
+function lecturaPerfil(D,usaAlt){const o=[];const C=D.col.map(k=>{const c=capasSEV(k.s);if(!c)return null;c.x=k.x;c.P=paquete(c);c.q=calidadSEV(k.s);return c}).filter(Boolean);
+  if(!C.length)return o;vecinosSEV(C);
+  const nom=c=>c.s.nombre,cota=(c,z)=>usaAlt&&num(c.s.alt)!=null?` (cota ${fmt(num(c.s.alt)-z,0)} m)`:'';
+  const ok=C.filter(c=>c.P&&!muyMalos(c)).sort((a,b)=>puntajeP(b)-puntajeP(a));
+  if(ok.length){const b=ok[0];o.push(`La zona favorable para agua mejor definida está en el ${nom(b)}: de ${m1(b.P.top)} a ${b.P.abierto?(b.P.botVec?'unos '+m1(b.P.botVec)+' m (base que marca el '+b.P.vecino+')':'más de '+m1(b.zmax)+' m (no se ve su base)'):m1(b.P.botReal)+' m'}${cota(b,b.P.top)}.`)}
+  else o.push('Ningún sondeo del perfil muestra una zona favorable clara dentro de lo que ven con seguridad.');
+  const roc=C.map(c=>({c,l:c.L.find(l=>l.cl==='roca'&&l.top>1.5&&l.top<c.zmax)})).filter(r=>r.l);
+  if(roc.length)o.push('Roca o material muy resistivo: '+roc.map(r=>`${nom(r.c)} desde ${m1(r.l.top)} m${cota(r.c,r.l.top)}`).join('; ')+'.');
+  if(roc.length>=2){const a=roc[0],b=roc[roc.length-1],za=usaAlt&&num(a.c.s.alt)!=null&&num(b.c.s.alt)!=null?num(a.c.s.alt)-a.l.top:-a.l.top,zb=usaAlt&&num(a.c.s.alt)!=null&&num(b.c.s.alt)!=null?num(b.c.s.alt)-b.l.top:-b.l.top;
+    if(Math.abs(za-zb)>3)o.push(`La roca queda más arriba hacia el ${za>zb?nom(a.c):nom(b.c)}${usaAlt?' (comparando cotas)':''}: por ese lado la zona favorable es más delgada.`)}
+  const sal=C.map(c=>({c,l:c.L.find(l=>l.cl==='salobre'&&l.top>1.5&&l.top<c.zmax)})).filter(r=>r.l);
+  if(sal.length)o.push('Capa muy conductora (agua salobre o arcilla salina): '+sal.map(r=>`${nom(r.c)} desde ${m1(r.l.top)} m`).join('; ')+'. No perforar dentro de ella.');
+  const mm=C.filter(muyMalos),rv=C.filter(c=>!muyMalos(c)&&c.q.imposibles.length);
+  if(mm.length)o.push(`Datos no confiables (demasiados tramos imposibles): ${mm.map(nom).join(', ')}. Repetirlos antes de usarlos.`);
+  if(rv.length)o.push(`Revisar: ${rv.map(c=>nom(c)+' ('+c.q.imposibles.length+' tramo'+(c.q.imposibles.length>1?'s':'')+' imposible'+(c.q.imposibles.length>1?'s':'')+')').join(', ')}.`);
+  const zs=C.map(c=>c.zmax).sort((a,b)=>a-b),med=zs[Math.floor(zs.length/2)];
+  for(let k=1;k<D.col.length;k++){const g=D.col[k].x-D.col[k-1].x;if(g>2*med&&g>0)o.push(`Entre el ${D.col[k-1].s.nombre} y el ${D.col[k].s.nombre} hay ${fmtg(g)} m, más del doble de lo que ven en profundidad (unos ${fmt(med,0)} m): algo angosto entre ellos (una falla, un lente) no se ve. Conviene un SEV intermedio o una tomografía.`)}
+  if(D.col.some(k=>k.auto))o.push('Algunos sondeos no tienen posición X y se ubicaron a 50 m del anterior: la distancia entre ellos no es real.');
+  o.push(`Tabla usada: ${[...new Set(C.map(c=>(c.zona||zonaDe(c.s)).nombre))].join(' y ')}. La parte por debajo de la línea gris punteada (más allá de la mitad de AB/2) es menos confiable.`);
+  return o}
+function cardLecturaPerfil(D,usaAlt){const o=lecturaPerfil(D,usaAlt);if(!o.length)return'';return`<section class="card"><b>Lectura del perfil</b><ul style="margin:6px 0 0 18px;display:flex;flex-direction:column;gap:4px">${o.map(t=>`<li>${esc(t)}</li>`).join('')}</ul><p class="small muted">Lectura automática con las mismas reglas del informe del estudio. La decisión final es de quien perfora.</p></section>`}
 function vPerfil(){
-  const help=ayuda(`<ol><li>Mide varios SEV sobre una misma <b>línea</b> recta (por ejemplo uno cada 40 m), con A y B siempre a lo largo de la línea.</li>
+  const help=ayuda(`<ol><li>Mide varios SEV sobre una misma <b>línea</b> recta, con A y B siempre a lo largo de la línea. <b>Separación</b>: más o menos la misma distancia que la profundidad que quieres ver (si buscas agua a 40 m, uno cada 40 a 50 m); más juntos en roca dura o donde el terreno cambia rápido. Si dos SEV quedan separados más del doble de lo que ven en profundidad, la app te avisa. En roca dura, si hay dudas, mejor una tomografía. (Es un criterio práctico de campo, no una norma.)</li>
     <li>En cada sondeo toca <b>✎ Datos</b> y escribe la <b>Línea</b> (L1, L2…) y su <b>Posición X</b> (distancia desde la estaca 0). Si los mides con el equipo digital, ya llegan con esos datos.</li>
     <li>Haz las capas de cada sondeo (pestaña <b>Capas</b> → Automático).</li>
     <li>Aquí escoge la línea. <b>Columnas</b>: cada SEV con su color y las capas unidas con líneas punteadas. <b>Sección</b>: además rellena entre los SEV para ver el corte continuo.</li>
@@ -1006,6 +1037,7 @@ function vPerfil(){
     <div class="seg" role="group" aria-label="Vista"><button data-a="pVista" data-v="col" aria-pressed="${modo==='col'}">Columnas</button><button data-a="pVista" data-v="sec" aria-pressed="${modo==='sec'}">Sección</button></div>
     <div class="seg" role="group" aria-label="Eje vertical"><button data-a="eje" data-v="prof" aria-pressed="${!usaAlt}">Profundidad</button><button data-a="eje" data-v="alt" aria-pressed="${usaAlt}">Altitud</button></div>
     <section class="card">${svgPerfil(D,usaAlt,modo)}</section>
+    ${cardLecturaPerfil(D,usaAlt)}
     ${cardTerreno(D,usaAlt)}
     ${D.col.some(o=>o.auto)?'<p class="small muted">* SEV sin posición X (o repetida): se ubicó 50 m después del anterior. Pon su posición real en ✎ Datos del sondeo.</p>':''}
     <section class="card"><div class="tabla-wrap"><table class="datos"><thead><tr><th>SEV</th><th>X (m)</th><th>Capas</th><th>Prof. última capa (m)</th></tr></thead><tbody>${filas}</tbody></table></div></section>
@@ -1016,7 +1048,7 @@ function dibujoPerfil(P,D,y,usaAlt){const GRIS='#5E6B66';
   const X=x=>col.length===1?L+w/2:L+cw/2+(w-cw)*(x-xMin)/span,Y=z=>T+h*(top-z)/(top-bot);
   const mezcla=(hex,a)=>{const c=[1,3,5].map(i=>parseInt(hex.substr(i,2),16));return'#'+c.map(v=>Math.round(v*a+255*(1-a)).toString(16).padStart(2,'0')).join('')};
   if(col.length>1){const nx=80,nz=70;for(let i=0;i<nx;i++){const x0=xMin+span*i/nx,x1=xMin+span*(i+1)/nx,xm=(x0+x1)/2;for(let k=0;k<nz;k++){const z0=top-(top-bot)*k/nz,z1=top-(top-bot)*(k+1)/nz,zm=(z0+z1)/2,r=rhoInterp(D,xm,usaAlt?zm:-zm,usaAlt);if(r==null)continue;
-    P.rect(X(x0),Y(z0),X(x1)-X(x0)+0.3,Y(z1)-Y(z0)+0.3,{fill:mezcla(hexRho(D.tC(r)),0.62)})}}}
+    const lz=limPerfil(D,xm,usaAlt);P.rect(X(x0),Y(z0),X(x1)-X(x0)+0.3,Y(z1)-Y(z0)+0.3,{fill:mezcla(hexRho(D.tC(r)),lz!=null&&zm<lz?0.25:0.62)})}}}
   P.rect(L,T,w,h,{stroke:'#888888'});
   const step=(()=>{const r=(top-bot)/6,p=10**Math.floor(Math.log10(r));return [1,2,5,10].map(m=>m*p).find(v=>v>=r)})();
   for(let z=Math.ceil(bot/step)*step;z<=top+1e-9;z+=step){P.line(L-4,Y(z),L,Y(z),{color:GRIS});P.text(L-7,Y(z)+3,fmtg(+(usaAlt?z:Math.abs(z)).toPrecision(4)),8,{align:'right',color:GRIS})}
@@ -1026,10 +1058,12 @@ function dibujoPerfil(P,D,y,usaAlt){const GRIS='#5E6B66';
   for(const o of col){const M=o.s.modelo,zs=espesores(M),z0=usaAlt?(num(o.s.alt)||0):0,x=X(o.x)-cw/2;
     M.rho.forEach((r,k)=>{const zt=z0-(k?zs[k-1]:0),zb=k<zs.length?z0-zs[k]:bot,y1=Y(zt),y2=Y(Math.max(zb,bot));P.rect(x,y1,cw,Math.max(0.5,y2-y1),{fill:hexRho(D.tC(r))});
       if(y2-y1>11&&cw>=20){const c=colorRho(D.tC(r));P.text(x+cw/2,(y1+y2)/2+3,labLog(+r.toPrecision(2)),7,{align:'center',color:c.oscuro?'#FFFFFF':'#111111'})}});
+    if(o.zc!=null){const yl=Y(Math.max(z0-o.zc,bot)),yb=Y(bot);for(let q=yl+4;q<yb;q+=5)P.line(x,q,x+cw,q,{color:'#FFFFFF',w:1.2})}
     P.rect(x,Y(z0),cw,Y(bot)-Y(z0),{stroke:o.c,w:1.6});
     P.text(X(o.x),T-14,o.s.nombre.slice(0,14),8,{bold:true,align:'center',color:o.c});
     if(col.length>1)P.text(X(o.x),T+h+11,fmtg(o.x)+(o.auto?'*':''),8,{align:'center',color:GRIS})}
   if(usaAlt&&col.length>1)for(let k=1;k<col.length;k++){const a=col[k-1],b=col[k];P.line(X(a.x),Y(num(a.s.alt)||0),X(b.x),Y(num(b.s.alt)||0),{color:'#8B5A2B',w:2})}
+  {const cz=col.filter(o=>o.zc!=null);if(cz.length>1)for(let k=1;k<cz.length;k++){const a=cz[k-1],b=cz[k],x1=X(a.x),x2=X(b.x),y1=Y(Math.max(limPerfil(D,a.x,usaAlt),bot)),y2=Y(Math.max(limPerfil(D,b.x,usaAlt),bot));for(let q=0;q<10;q+=2)P.line(x1+(x2-x1)*q/10,y1+(y2-y1)*q/10,x1+(x2-x1)*(q+1)/10,y1+(y2-y1)*(q+1)/10,{color:'#555555',w:1})}}
   P.text(L+w/2,T+h+24,'Posición X sobre la línea (m)',8.5,{align:'center',color:GRIS});
   const by=T+h+36;for(let k=0;k<40;k++)P.rect(L+60+(w-120)*k/40,by,(w-120)/40+0.4,8,{fill:hexRho(k/39)});
   P.text(L+56,by+7,labLog(+D.rmin.toPrecision(2)),8,{align:'right',color:GRIS});P.text(L+w-56,by+7,labLog(+D.rmax.toPrecision(2))+' Ohm·m',8,{color:GRIS});
@@ -1049,6 +1083,9 @@ async function perfilPDF(lin){const D=datosPerfil(lin);if(!D)throw new Error('No
     for(let k=1;k<T0.col.length;k++){const a=T0.col[k-1],b=T0.col[k];P.line(X(a.x),Y(num(a.s.alt)),X(b.x),Y(num(b.s.alt)),{color:'#8B5A2B',w:2})}
     for(const o of T0.col){P.rect(X(o.x)-3,Y(num(o.s.alt))-3,6,6,{fill:o.c});P.text(X(o.x),Y(num(o.s.alt))-8,o.s.nombre.slice(0,14),7.5,{align:'center',bold:true,color:o.c});P.text(X(o.x),top+h+10,fmtg(o.x),8,{align:'center',color:GRIS})}
     y=top+h+22;P.text(40,y,`Desnivel entre los extremos: ${fmt(Math.abs(T0.desn),1)} m ${T0.desn>=0?'(sube)':'(baja)'} en ${fmtg(T0.span)} m; pendiente media ${fmt(Math.abs(T0.pend),1)} %.`,8.5,{color:GRIS});y+=18}}
+  {const lt=lecturaPerfil(D,ejePerfil(D)==='alt');if(lt.length){if(y>700){P.page();y=40}P.text(40,y,'Lectura del perfil',11,{bold:true,color:VERDE});y+=14;
+    for(const t of lt){const pal=('• '+t).split(' ');let ln='';const sal=[];for(const w of pal){if((ln+' '+w).length>112){sal.push(ln);ln='  '+w}else ln=ln?ln+' '+w:w}if(ln)sal.push(ln);
+      for(const l of sal){if(y>790){P.page();y=40}P.text(40,y,l,8.5);y+=11}y+=2}y+=8}}
   P.text(40,y,'Sondeos del perfil',11,{bold:true,color:VERDE});y+=10;
   const cols=[['SEV',150],['Línea',60],['X (m)',55],['Altitud',60],['Capas',50],['Resistividades (Ohm·m) / espesores (m)',140]];
   let x=40;P.rect(40,y,515,16,{fill:'#E4EFEB'});for(const [t,wd] of cols){P.text(x+4,y+11,t,8,{bold:true});x+=wd}y+=16;
@@ -1320,8 +1357,10 @@ function vGuia(){
    <li>Calcula las capas de cada uno.</li>
    <li>En <b>Perfil 2D</b> escoge la línea: <b>Columnas</b> muestra cada SEV y une las capas parecidas; <b>Sección</b> rellena entre los SEV con colores. <b>Altitud</b> usa la altura de cada SEV.</li>
    <li><b>Informe PDF del perfil</b> saca la sección y la tabla de sondeos.</li></ol>
-   <p class="small">Entre dos SEV la app supone que las capas cambian suave: algo angosto entre ellos (una falla, un lente de arena) no se ve.</p>${IR('perfil','Abrir Perfil 2D')}`),
-  CAP('inf','9. Informes y archivos',`<ul><li>Pestaña <b>Archivos</b> de cada sondeo:<ul><li><b>Informe completo del estudio</b>: junta todos los SEV de la línea en un solo informe para el cliente, con portada, coordenadas, imagen satelital con los SEV marcados, mapa geológico, fotos del trabajo tomadas con el celular, conclusiones y recomendaciones (la app las sugiere y tú las corriges) y firma. Con señal, la <b>imagen satelital</b> se pone sola al abrir el informe, y el <b>mapa geológico</b> del SGC ya viene de la pestaña Sitio: no hacen falta capturas. Las <b>conclusiones sugeridas</b> cruzan las capas del sondeo con la geología del punto, la provincia hidrogeológica y la región, y dicen si el sondeo concuerda con la geología.</li><li><b>Informe PDF completo</b>: datos, tabla de medidas, curva, capas y materiales. Listo para entregar.</li><li><b>Excel (.csv)</b>: las medidas para abrir en Excel.</li><li><b>IPI2Win (.txt)</b>: para seguir interpretando en IPI2Win en el computador.</li><li><b>Copiar texto</b>: para pegar en WhatsApp o en un correo.</li></ul></li>
+   <p class="small">Entre dos SEV la app supone que las capas cambian suave: algo angosto entre ellos (una falla, un lente de arena) no se ve. Sepáralos más o menos lo mismo que la profundidad que buscas. Debajo del perfil sale una <b>Lectura del perfil</b> automática, y la parte por debajo de la línea gris punteada es la menos confiable.</p>${IR('perfil','Abrir Perfil 2D')}`),
+  CAP('inf','9. Informes y archivos',`<ul><li>Pestaña <b>Archivos</b> de cada sondeo:<ul><li><b>Informe completo del estudio</b>: junta todos los SEV de la línea en un solo informe para el cliente, con portada, coordenadas, imagen satelital con los SEV marcados, mapa geológico, fotos del trabajo tomadas con el celular, conclusiones y recomendaciones (la app las sugiere y tú las corriges) y firma. Con señal, la <b>imagen satelital</b> se pone sola al abrir el informe, y el <b>mapa geológico</b> del SGC ya viene de la pestaña Sitio: no hacen falta capturas. Las <b>conclusiones sugeridas</b> cruzan las capas del sondeo con la geología del punto, el acuífero de la zona y la región, y dicen si el sondeo concuerda con la geología.</li>
+     <li><b>Qué más trae el informe del estudio</b>: al comienzo, un <b>Resumen para el cliente</b> (posibilidad de agua, dónde perforar, profundidad estimada, registro eléctrico, qué sigue y qué no garantiza el estudio); una explicación corta de <b>qué es un SEV</b>; el <b>acuífero de la zona</b> según el municipio; la <b>tabla de interpretación</b> usada, con su fuente; y al final una sección propia del <b>registro eléctrico</b> (qué es, para qué sirve, costo y tiempo) y las <b>responsabilidades</b>. La profundidad sale como un <b>estimado</b>: el pozo puede quedar más corto (si sale roca sana) o más largo (si siguen las capas con agua), y la decide el perforador en el campo.</li>
+     <li>En el informe del estudio, en los datos de la empresa, escoge el <b>método de perforación</b> (rotación con lodo o martillo con aire) y el <b>diámetro del hueco piloto</b> (8 pulgadas si no lo cambias): los consejos del informe cambian según eso.</li><li><b>Informe PDF completo</b>: datos, tabla de medidas, curva, capas y materiales. Listo para entregar.</li><li><b>Excel (.csv)</b>: las medidas para abrir en Excel.</li><li><b>IPI2Win (.txt)</b>: para seguir interpretando en IPI2Win en el computador.</li><li><b>Copiar texto</b>: para pegar en WhatsApp o en un correo.</li></ul></li>
    <li>En el celular, los archivos quedan en la carpeta <b>Descargas</b>.</li></ul>`),
   CAP('imp','10. Importar datos',`<ul><li><b>Importar</b> (pantalla principal) trae sondeos de un archivo de texto o CSV. Toca <b>Plantilla</b> para ver el formato: AB/2, MN y la lectura (R, I y ΔV, o ρa), y arriba datos como Sondeo, Lugar, Línea o Posición X.</li>
    <li>También lee el archivo que baja la <b>página del equipo digital</b> y los <b>respaldos</b> de la app.</li>
@@ -1344,7 +1383,7 @@ function vGuia(){
    <li><b>"Automático da capas absurdas"</b> (miles de Ω·m, error alto): la curva tiene puntos malos o efectos laterales. Revisa la curva y quita o repite los puntos sueltos.</li>
    <li><b>"Las dos polaridades no coinciden"</b>: contacto malo en M o N, o potencial natural cambiando. Moja los electrodos y repite.</li>
    <li><b>"No llega señal"</b>: algún cable suelto, o un electrodo sin contacto. Revisa la corriente: si es casi cero, el problema está en A o B.</li></ul>`),
-  CAP('nov','14. Novedades de esta versión',`<p><b>Versión v23 (2 de diciembre de 2026)</b></p><ul>
+  CAP('nov','14. Novedades de esta versión',`<p><b>Versión v25c (2 de diciembre de 2026): registro eléctrico</b></p><ul><li>El informe del estudio trae una sección propia, <b>Registro eléctrico: por qué se recomienda</b>: qué es, para qué sirve, por qué vale la pena, que tiene su propio costo (se acuerda con quien perfora) y que hay que programarlo con anticipación.</li><li><b>Diámetro del hueco piloto</b> en los datos de la empresa (8 pulgadas por defecto); sale en el resumen para el cliente y en las recomendaciones.</li></ul><p><b>Versión v25b (2 de diciembre de 2026): textos que protegen al perforador</b></p><ul><li><b>Método de perforación</b> en Estudio › datos de la empresa: rotación con lodo (por defecto) o martillo con aire. Con lodo, el informe pide el registro eléctrico siempre, anotar pérdidas de lodo, cambios de rata y ripio, y desarrollar el pozo antes de la prueba de bombeo.</li><li>Se habla de <b>zona favorable para buscar agua</b>, no de "capa con agua": el sondeo no ve el agua directamente.</li><li>La <b>profundidad es un estimado</b>: el pozo puede quedar más corto (si sale roca sana) o más largo (si sigue la roca fracturada o las capas con agua); la profundidad final la decide el perforador.</li><li>Responsabilidades, acuerdo de valor por metro y tope, y que <b>solo la prueba de bombeo y el análisis físico-químico</b> dicen cuánta agua y de qué calidad.</li><li>Explicación corta de qué es un SEV y qué es el registro eléctrico (resistividad, SP y rayos gamma).</li></ul><p><b>Versión v25 (2 de diciembre de 2026): informe más claro para el cliente</b></p><ul><li><b>Resumen para el cliente</b> al comienzo del informe: posibilidad de agua, dónde y hasta dónde perforar, qué sigue y qué no garantiza el estudio.</li><li><b>Registro eléctrico</b>: la recomendación de tomarlo en el hueco piloto antes de entubar, para decidir tubería y filtros. En roca dura con martillo y aire: anotar las fracturas y el caudal del soplado (el agua que el aire saca del hueco).</li><li><b>Responsabilidades</b>: el informe aclara que el estudio no garantiza el agua y que el diseño final sale del piloto y del registro.</li><li><b>Acuífero de la zona</b>: en vez de las provincias de todo el departamento, el informe y la pestaña Sitio muestran el acuífero local según el municipio (Santa Marta, Zona Bananera, Pivijay, río Magdalena, Ariguaní, Cesar, Media Guajira). En roca dura ya no se muestran fichas de sedimentos.</li><li>Botón visible <b>Editar, ordenar o borrar sondeos</b> encima de la lista.</li></ul><p><b>Versión v24d (2 de diciembre de 2026): la base del vecino se comprueba</b></p><ul><li>Antes de usar la profundidad de la roca que marca un sondeo vecino, la app la prueba con los datos del sondeo propio: si al ponerla el error se dispara, no la usa y lo explica en el informe.</li><li>La tabla de comparación y el texto dan el mismo espesor de la capa con agua.</li><li>Si querías explorar más hondo de lo que ve el sondeo recomendado, dice cuánto ve cada sondeo.</li><li>En roca dura, el informe ya no dice que el sitio está en una provincia de sedimentos del departamento.</li></ul><p><b>Versión v24c (2 de diciembre de 2026): tabla de interpretación en el informe y aviso del grafito</b></p><ul><li>El informe PDF trae la <b>tabla de interpretación usada</b> completa (de dónde sale el nombre de cada capa): rangos, material probable, qué significa para el pozo y la fuente. Si los sondeos usan tablas distintas, salen todas.</li><li><b>Aviso del grafito</b>: si el mapa del SGC dice que el sitio está en esquistos, una capa de menos de 5 Ω·m se lee como posible esquisto con grafito o arcilla, no como agua salada. Las conclusiones dicen cómo salir de dudas.</li></ul><p><b>Versión v24b (2 de diciembre de 2026): una sola tabla y perfil 2D</b></p><ul><li><b>Tablas de fábrica</b>: roca dura, sedimentos del Caribe y La Guajira, cada una con su fuente. Con la opción <b>Automática según la geología</b> (en Sitio → Tabla), la app escoge sola la que corresponde.</li><li><b>Una sola tabla para todo</b>: la columna de capas del PDF, las conclusiones y la recomendación usan la misma tabla, y el informe dice cuál fue. Tus tablas calibradas con pozos siguen mandando.</li><li><b>Perfil 2D</b>: la parte por debajo de lo confiable (más allá de la mitad de AB/2) se ve más tenue, con una línea gris punteada, y debajo del dibujo sale una <b>Lectura del perfil</b> (zona con agua, roca, capas salobres, datos malos y separación entre SEV). También en el PDF del perfil.</li><li><b>Sondeos vecinos</b>: además de las coordenadas, se reconocen por la misma línea y la posición X.</li><li><b>Separación entre SEV</b>: la ayuda del perfil explica cómo escogerla según la profundidad que buscas.</li></ul><p><b>Versión v24 (2 de diciembre de 2026): informe más certero</b></p><ul><li><b>Lectura según el ambiente</b>: en roca dura (granito, gneis, esquisto, según el mapa del SGC) y en los sedimentos del Caribe, las resistividades se leen con tablas propias de ese ambiente, y el informe dice qué tabla usó.</li><li><b>Un solo límite de profundidad</b>: el sondeo se interpreta hasta la mitad de AB/2 y la app ya no recomienda perforar más hondo que eso.</li><li><b>Calidad de los datos</b> en el informe: tramos que suben más de 45°, señal muy débil (menos de 0,05 Ω), MN fijo sin empalmes y sondeos que quedaron cortos.</li><li><b>Escoger sondeo</b>: el que no alcanzó a ver el fondo de la capa con agua ya no gana por eso; si un sondeo vecino (a menos de 100 m) ve la roca, se usa esa profundidad.</li><li><b>Más lectura de la curva</b>: tipo de curva (H, K, A, Q), qué dato es seguro cuando hay equivalencia, aviso cuando la curva termina subiendo (roca cerca), y protección del acuífero (S).</li><li><b>Terreno</b>: con las alturas anotadas en cada medida, el informe dice si la línea está en cañada, loma, ladera o plano, y lo tiene en cuenta.</li><li><b>Agua</b>: si anotas la conductividad (en el sondeo o en la pestaña Pozo), el informe la compara con la Resolución 2115 de 2007 (1.000 µS/cm) y la usa para separar arcilla de agua salobre.</li><li><b>Roca dura</b>: recomendaciones según la guía de Lachassagne y otros (2021): entrar apenas en la capa fisurada, parar si no salen fracturas nuevas.</li></ul><p><b>Versión v23 (2 de diciembre de 2026)</b></p><ul>
    <li><b>📍 Nuevo sitio</b>: primero las coordenadas (o el GPS del celular) y después el sondeo, que nace con todos los datos del sitio. Ver el capítulo 2b.</li>
    <li><b>Todo se carga solo con las coordenadas</b>: con señal, la app trae el municipio, la altitud, la geología del SGC y la imagen satelital del informe, sin tocar botones. Los botones siguen ahí por si quieres repetir.</li>
    <li><b>Municipio automático</b>: sin señal, el de la cabecera más cercana (lista oficial del DANE con los 1.122 municipios); con señal se confirma con OpenStreetMap. Si lo cambias a mano, la app lo respeta.</li>
@@ -1359,7 +1398,7 @@ function vGuia(){
    <li><b>Geología del SGC e hidrogeología del sitio</b>: en <b>Sitio</b>, con coordenadas e internet, se carga sola (desde la v23; antes había que tocar <b>Traer geología del SGC</b>). Queda guardada y sirve sin señal. El informe agrega el bloque <b>Hidrogeología del sitio</b>, que dice qué tipo de roca hay en el punto, su potencial para agua y su calidad probable. Es una estimación general por tipo de roca: no reemplaza un estudio hidrogeológico ni una prueba de bombeo. Las provincias del Estudio Nacional del Agua quedan como contexto regional.</li>
    <li><b>Un solo mapa para sondeos cercanos</b>: si varios sondeos están a menos de 1 km, el informe muestra un solo mapa geológico y dice cuáles cubre. Un sondeo lejano lleva su propio mapa y su propio párrafo.</li>
    <li><b>Nombre del proyecto automático</b>: si no lo escribes tú, sale de los sondeos que marcaste en las casillas del informe. Si lo escribes, la app respeta tu texto (borra el texto para volver al automático).</li>
-   <li><b>Informe con varios sondeos</b>: cada sondeo lleva su lectura y su consejo; hay una <b>tabla comparativa</b> y la recomendación final nombra el <b>sondeo recomendado</b> con su razón (capa con agua más gruesa y mejor ajuste). Es un criterio de la app, no una orden.</li>
+   <li><b>Informe con varios sondeos</b>: cada sondeo lleva su lectura y su consejo; hay una <b>tabla comparativa</b> y la recomendación final nombra el <b>sondeo recomendado</b> con su razón (capa con agua más gruesa y mejor ajuste; un sondeo que no vio el fondo de esa capa, o con tramos imposibles, cuenta menos). Es un criterio de la app, no una orden.</li>
    <li><b>Altitud automática</b>: con coordenadas e internet se llena sola (desde la v23); en los datos del sondeo también está el botón <b>Traer altitud con las coordenadas</b>. Es aproximada (modelo de terreno de unos 30 m); corrígela a mano si la mediste. Se envían las coordenadas a un servicio externo de elevación (Open-Meteo).</li>
    <li><b>Capítulos "Empieza aquí" (los cuatro primeros de la guía)</b>: qué es un SEV, las formas de medir, cómo armar el tendido Schlumberger y semi-Schlumberger, cómo medir a mano con libreta y multímetros y cómo medir con el equipo digital (manual y automático).</li>
    <li><b>Equipo digital en una sola pantalla</b>: al conectar el celular al Wi‑Fi SEV-Campo y abrir 192.168.4.1 se abre esta app. En <b>📡 Equipo digital</b> ves el equipo en vivo (enlace, ΔV, corriente, fase y el aviso "LISTO: SUELTA S1"), cambias los ajustes del automático y calibras, sin saltar a otra página. La página vieja del equipo sigue en 192.168.4.1/equipo.</li>
@@ -1369,7 +1408,7 @@ function vGuia(){
    <li><b>Logo más grande</b> en la portada del informe.</li>
    <li><b>Respaldo con aviso</b>: la pantalla principal muestra cuándo fue el último respaldo y una franja <b>Respaldo pendiente</b> si hay cambios sin respaldar. El archivo lleva fecha y hora, y se manda con <b>Compartir</b> (Gmail, Drive, WhatsApp). Al importar un respaldo, también vuelven los estudios (las fotos no).</li>
    <li><b>Perfil 2D con relieve</b>: si los sondeos tienen altitud, el perfil se dibuja sobre el terreno, con una línea café, y debajo sale el <b>Perfil del terreno</b> con escala vertical ampliada, el desnivel y la pendiente. El PDF del perfil también lo trae. El botón <b>Traer la altitud de los sondeos con coordenadas</b> llena las que falten, con internet.</li></ul>`),
-  CAP('glos','15. Palabras clave',`<ul><li><b>AB/2</b>: distancia del centro a cada electrodo de corriente.</li><li><b>MN</b>: distancia entre los electrodos de potencial.</li>
+  CAP('glos','15. Palabras clave',`<ul><li><b>Zona favorable</b>: tramo donde el sondeo ve materiales en los que puede haber agua (arena, grava, roca alterada o fracturada). El sondeo no ve el agua directamente.</li><li><b>Hueco piloto</b>: la primera perforación, más angosta (unas 8 pulgadas), donde se toman las muestras y el registro eléctrico antes de decidir el diseño del pozo.</li><li><b>Registro eléctrico</b>: medida dentro del hueco piloto con una sonda (resistividad, SP y rayos gamma) que dice dónde van los filtros, dónde hay arcilla y si el agua es dulce o salobre.</li><li><b>Desarrollo del pozo</b>: lavado del pozo ya entubado (agua limpia, dispersante, pistoneo o compresor) hasta que el agua salga clara; se hace antes de la prueba de bombeo.</li><li><b>Caudal del soplado</b>: con martillo y aire, el agua que el aire saca del hueco; sirve para ver qué fractura da agua.</li><li><b>AB/2</b>: distancia del centro a cada electrodo de corriente.</li><li><b>MN</b>: distancia entre los electrodos de potencial.</li>
    <li><b>K</b>: factor de la geometría; corrige la distancia. K = π·((AB/2)² − (MN/2)²) ÷ MN.</li><li><b>ρa</b>: resistividad aparente = K × ΔV ÷ I (Ω·m).</li>
    <li><b>Empalme</b>: repetir una AB/2 con dos MN distintos.</li><li><b>SP</b>: potencial natural del suelo, que se resta.</li>
    <li><b>RMS</b>: error promedio entre la curva medida y la del modelo.</li><li><b>Equivalencia</b>: modelos distintos que dan la misma curva.</li>
@@ -1488,15 +1527,17 @@ function introAuto(E,sevs){const F=S.opciones.firma,n=sevs.length,sit=sitioDe(se
 /* ---- sugerencias automáticas a partir de los modelos ---- */
 function capasSEV(s){const M=s.modelo;if(!M)return null;const z=espesores(M),d=datosInv(s);if(!d.length)return null;
   const abmax=Math.max(...d.map(x=>x.ab)),zmax=abmax/2,rms=SEV.rms(d.map(x=>x.rho),SEV.forward(d,M));
-  const zon=zonaDe(s),cal=!zon.fija,ar=num(s.ec)>0&&typeof archie==='function'?archie(num(s.ec)):null;
-  const L=M.rho.map((r,i)=>{const c={i,r,top:i?z[i-1]:0,bot:i<z.length?z[i]:Infinity,mat:materialDe(s,r)};c.cl=claseCapa(c,cal,ar);return c});
-  return{s,M,L,abmax,zmax,rms,n:d.length,cal,ar}}
-function claseCapa(c,cal,ar){
+  const zon=zonaDe(s),cal=!zon.fija,ar=num(s.ec)>0&&typeof archie==='function'?archie(num(s.ec)):null,ctx=typeof ctxLectura==='function'?ctxLectura(s):null;
+  const L=M.rho.map((r,i)=>{const c={i,r,top:i?z[i-1]:0,bot:i<z.length?z[i]:Infinity,mat:materialDe(s,r,i?z[i-1]:0,i<z.length?z[i]:Infinity),g:rangoDe(zon,r),fab:!!zon.fab};c.cl=claseCapa(c,cal,ar,ctx);return c});
+  return{s,M,L,abmax,zmax,rms,n:d.length,cal,ar,ctx,fab:!!zon.fab,zona:zon}}
+function claseCapa(c,cal,ar,ctx){
   if(c.top<0.5&&c.bot<=3)return'suelo';
   const somero=c.bot<=4.5;
   if(cal){const m=c.mat.toLowerCase();if(/arena|grava|acu[ií]f|saturad|fractur|aluvi/.test(m)&&!/sec[oa]|arcill/.test(m))return'favorable';if(/arcill|limo/.test(m))return'conductor'}
   if(!somero&&ar&&c.r>=ar.min*0.6&&c.r<=ar.max*1.5&&c.r>=8)return'favorable';
-  if(c.r<5)return'salobre';if(c.r<15)return'conductor';if(somero&&c.r>100)return'seco';if(somero)return'superficial';if(c.r<=250)return'favorable';if(c.r<=800)return'resistivo';return'roca'}
+  if(c.fab&&c.g&&c.g.cl){const k=c.g.cl;if(k==='salobre'||k==='conductor')return k;if(somero||(c.top<0.5&&c.r>100))return c.r>100?'seco':'superficial';return k}
+  if(c.r<5)return'salobre';
+  if(c.r<15)return'conductor';if(somero&&c.r>100)return'seco';if(somero)return'superficial';if(c.r<=250)return'favorable';if(c.r<=800)return'resistivo';return'roca'}
 const DESC_CL={suelo:'suelo o cobertura',salobre:'muy conductor: arcilla o agua salobre',conductor:'conductor: arcilla o limo',favorable:'sedimento probablemente saturado con agua dulce: arena, grava o arena arcillosa',superficial:'material superficial: suelo húmedo, limo o arena arcillosa',
   seco:'material superficial probablemente seco',resistivo:'resistivo: grava o arena seca, o roca meteorizada',roca:'muy resistivo: roca o material seco'};
 const m1=v=>fmt(v,v<10?1:0);
@@ -1504,55 +1545,213 @@ function paquete(c){// capas favorables seguidas, por debajo de 1,5 m, dentro de
   let best=null,act=null;for(const l of c.L){if(l.cl==='favorable'&&l.top<c.zmax){const top=Math.max(l.top,1.5),bot=Math.min(l.bot,c.zmax);
       if(bot-top<=0)continue;if(act&&Math.abs(act.botReal-l.top)<1e-6){act.bot=bot;act.botReal=l.bot;act.capas.push(l)}else{act={top,bot,botReal:l.bot,capas:[l]}}
       act.esp=act.bot-act.top;if(!best||act.esp>best.esp)best=act}else act=null}
-  return best&&best.esp>=2?best:null}
+  if(best)best.abierto=!(isFinite(best.botReal)&&best.botReal<=c.zmax);return best&&best.esp>=2?best:null}
 /** Valoración de cada sondeo para la tabla comparativa del informe. */
-function valoracionSevs(sevs){const C=sevs.map(capasSEV).filter(Boolean);for(const c of C)c.P=paquete(c);
-  const cand=C.filter(c=>c.P).sort((a,b)=>b.P.esp-a.P.esp||a.rms-b.rms);
-  return C.map(c=>{const mal=c.rms>10||c.n<8;let v;
+function valoracionSevs(sevs){const C=sevs.map(capasSEV).filter(Boolean);for(const c of C){c.P=paquete(c);c.q=calidadSEV(c.s)}vecinosSEV(C);
+  const cand=C.filter(c=>c.P&&!muyMalos(c)).sort((a,b)=>puntajeP(b)-puntajeP(a)||a.rms-b.rms);
+  return C.map(c=>{const mal=c.rms>10||c.n<8||c.q.imposibles.length>=2;let v;
     if(!c.P)v='Sin zona clara';else if(c===cand[0])v=mal?'Mejor, pero repetir':'Recomendado';else v=mal?'Repetir':'Alternativa';
     return{c,v}})}
+/* =====================================================================
+   v24 (2-dic-2026): informe más certero (base de conocimiento v1.8)
+   - tabla de lectura según el ambiente (roca dura / sedimentos del Caribe)
+   - un solo límite confiable (AB/2 ÷ 2) en conclusiones y recomendación
+   - calidad de datos: 45°, señal débil, MN fijo, sondeo cortado
+   - no premiar al sondeo que no ve el fondo; juntar sondeos vecinos
+   - tipo de curva, equivalencia (S o T), fin de curva que sube
+   - terreno (cañada, loma, ladera), protección S, agua (Res. 2115/2007)
+   ===================================================================== */
+const DEP_CARIBE=['la guajira','guajira','magdalena','atlantico','bolivar','sucre','cordoba','cesar','san andres'];
+const sinTilde=t=>String(t||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'');
+function ctxLectura(s){const h=s&&s.geoSGC?hidroSitio(s.geoSGC):null,k=h&&h.k,dep=sinTilde(s&&s.depto);
+  const caribe=DEP_CARIBE.some(d=>dep.includes(d));
+  if(k==='cristalina'||k==='volcanica')return{t:'dura',k,n:'tabla para roca dura: saprolito, capa fisurada y roca sana (Lachassagne y otros, 2021; Akanbi, 2018)'};
+  if(caribe&&['aluvial','cuaternario','costero','clastica','fina','coluvial'].includes(k))return{t:'caribe',k,n:'tabla de los sedimentos del Caribe colombiano (Atlas de Aguas Subterráneas de INGEOMINAS, plancha 5-04; Huguett, 1988)'};
+  return{t:'general',k,n:'tabla general de la app'}}
+/** v24c: sitio en esquistos, filitas o pizarras (pueden tener grafito, que es conductor) */
+function esquistoSitio(s){const g=s&&s.geoSGC;if(!g)return false;const tx=((g.desc||'')+' '+(g.form||'')+' '+(g.sym||'')).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');return /esquist|filita|pizarra|grafit|metapelit|shale|schist/.test(tx)}
+const grafitoPosible=c=>!!(c&&c.zona&&c.zona.id==='f_dura'&&esquistoSitio(c.s));
+const ETQ_GRAFITO='Muy conductor: esquisto con grafito o arcilla; agua salada solo si el sitio está cerca del mar';
+const txtSal=c=>grafitoPosible(c)?'esquisto con grafito, arcilla o agua salobre':'agua salobre';
+const SIGNIF={salobre:'No ranurar; aislar si se atraviesa',conductor:'Guarda agua pero la suelta poco',favorable:'Buena para buscar agua',resistivo:'Poca agua',roca:'Casi sin agua; base del acuífero'};
+function tablaUsada(C){const vis=new Map();for(const c of C){const z=c.zona||zonaDe(c.s);if(!vis.has(z.id))vis.set(z.id,z)}
+  const t=[...vis.values()].map(z=>`«${z.nombre}»${z.auto?' (escogida sola según la geología del sitio)':''}. Fuente: ${z.fuente||'no indicada'}`);
+  return `Lectura de las resistividades: se usó la tabla ${t.join(' y la tabla ')} La misma tabla se usa en la columna de capas, en las conclusiones y en la recomendación.${C.some(c=>!c.cal)?' Es una referencia: para afirmar materiales hay que calibrarla con pozos de la zona (pestaña Pozo).':''}`}
+/** calidad de los datos de un sondeo */
+function calidadSEV(s){const q={imposibles:[],debiles:[],mnFijo:false,cortado:null};
+  const v=s.filas.filter(f=>!f.off&&rho(s,f)>0&&num(f.ab)>0);
+  const g=new Map();v.forEach(f=>{const mn=num(f.mn);if(!g.has(mn))g.set(mn,[]);g.get(mn).push({ab:num(f.ab),p:rho(s,f)})});
+  for(const arr of g.values()){arr.sort((a,b)=>a.ab-b.ab);for(let k=1;k<arr.length;k++){const a=arr[k-1],b=arr[k];if(b.ab>a.ab){const m=Math.log(b.p/a.p)/Math.log(b.ab/a.ab);if(m>1.1)q.imposibles.push([a.ab,b.ab,m])}}}
+  if(s.modo!=='rho')v.forEach(f=>{let R=null;if(s.modo==='r')R=Math.abs(num(f.r));else{const i=num(f.i),dv=dvProm(f);if(i&&dv!=null)R=dv/Math.abs(i)}if(R!=null&&R<0.05)q.debiles.push(num(f.ab))});
+  const mns=new Set(v.map(f=>num(f.mn))),abM=Math.max(0,...v.map(f=>num(f.ab)));
+  if(v.length>=6&&mns.size===1&&abM/[...mns][0]>=40)q.mnFijo=true;
+  const plan=Math.max(0,...s.filas.map(f=>num(f.ab)||0));if(abM>0&&plan>abM*1.2)q.cortado={plan,med:abM};
+  return q}
+function calidadTextos(s){const q=calidadSEV(s),o=[];
+  if(q.debiles.length)o.push(`Señal muy débil (V/I menor de 0,05 Ω) en AB/2 = ${q.debiles.map(fmtg).join(', ')} m: esas lecturas pueden estar en el ruido. Abrir MN (empalme) cuando la señal baja.`);
+  if(q.mnFijo)o.push('Se midió con MN fijo de principio a fin, sin empalmes: en las aperturas grandes la señal se vuelve muy pequeña.');
+  if(q.cortado)o.push(`El sondeo se planeó hasta AB/2 = ${fmtg(q.cortado.plan)} m pero solo se midió hasta ${fmtg(q.cortado.med)} m.`);
+  return o}
+/** cómo termina la curva (últimos tres puntos) */
+function finCurva(s){const v=s.filas.filter(f=>!f.off&&rho(s,f)>0&&num(f.ab)>0).map(f=>({ab:num(f.ab),p:rho(s,f)})).sort((a,b)=>a.ab-b.ab);
+  if(v.length<4)return null;const u=v.slice(-3);if(!(u[2].ab>u[0].ab))return null;const m=Math.log(u[2].p/u[0].p)/Math.log(u[2].ab/u[0].ab);return m>0.4?'sube':m<-0.4?'baja':'plana'}
+function tipoCurva(M){const r=M.rho;if(r.length<3)return r.length===2?(r[1]>r[0]?'ascendente (dos capas)':'descendente (dos capas)'):'';let t='';
+  for(let i=0;i+2<r.length;i++){const a=r[i],b=r[i+1],c=r[i+2];t+=b<a&&b<c?'H':b>a&&b>c?'K':b>a?'A':'Q'}return t}
+/** forma del terreno a lo largo de la línea, con las alturas anotadas en cada medida */
+function formaTerreno(s){const T0=typeof terrenoSev==='function'?terrenoSev(s):null;if(!T0)return null;
+  const zA=T0.pts[0].z,zB=T0.pts[T0.pts.length-1].z,u=Math.max(0.5,0.02*T0.Lmax),pend=Math.max(Math.abs(zA),Math.abs(zB))/T0.Lmax*100;
+  const f=zA>u&&zB>u?'canada':zA<-u&&zB<-u?'loma':Math.abs(zB-zA)>u?'ladera':'plano';return{f,zA,zB,pend,L:T0.Lmax}}
+/** conductancia S de las capas que hay encima de la zona con agua */
+function proteccionS(c){if(!c.P)return null;let S=0;for(const l of c.L){const bot=Math.min(l.bot,c.P.top);if(bot>l.top)S+=(bot-l.top)/l.r}
+  const cls=S<0.1?'pobre':S<0.2?'débil':S<0.7?'moderada':S<5?'buena':S<=10?'muy buena':'excelente';return{S,cls}}
+function ecSEV(s){return num(s.ec)||(s.pozo&&num(s.pozo.ec))||null}
+/** texto adicional de cada sondeo en las conclusiones */
+function extrasSEV(c){const s=c.s,q=c.q=calidadSEV(s);let t='';
+  const tc=tipoCurva(c.M);if(tc)t+=` Curva tipo ${tc}.`;
+  if(c.L.length>=3){for(let i=1;i+1<c.L.length;i++){const l=c.L[i],a=c.L[i-1],b=c.L[i+1];if(!isFinite(l.bot)||l.top>=c.zmax)continue;const h=l.bot-l.top;
+    if(l.r<a.r&&l.r<b.r){t+=` La capa de ${m1(l.top)}–${m1(l.bot)} m es más conductora que sus vecinas: de ella lo seguro es la relación espesor ÷ resistividad (S = ${fmt(h/l.r,2)} siemens); una capa más gruesa y más resistiva daría casi la misma curva (equivalencia).`;break}
+    if(l.r>a.r&&l.r>b.r){t+=` La capa de ${m1(l.top)}–${m1(l.bot)} m es más resistiva que sus vecinas: de ella lo seguro es el producto espesor × resistividad (T = ${fmt(h*l.r,0)} Ω·m²); su espesor y su resistividad por separado pueden variar (equivalencia).`;break}}}
+  const fc=finCurva(s);
+  if(fc==='sube'&&!c.L.some(l=>l.cl==='roca'&&l.top<c.zmax))t+=` La curva termina subiendo: más abajo de unos ${fmt(c.zmax,0)} m hay material más resistivo${c.ctx&&c.ctx.t==='dura'?' (probable roca)':' (roca, material compacto o seco)'}, aunque el sondeo no alcanza a ubicarlo bien.`;
+  {const rq=c.ctx&&c.ctx.t==='caribe'&&c.L.find(l=>l.cl==='roca'&&l.top<c.zmax&&l.top>1.5);if(rq)t+=` En sedimentos de la llanura del Caribe no se espera roca tan resistiva (${fmt(rq.r,0)} Ω·m) a ${m1(rq.top)} m: puede ser grava seca o compacta, o un efecto de datos malos.`}
+  if(fc==='baja'&&c.ctx&&c.ctx.t==='caribe')t+=' La curva termina bajando: más abajo puede haber arcilla o agua salobre.';
+  if(q.imposibles.length)t+=` Calidad: ${q.imposibles.length} tramo(s) de la curva suben más de lo físicamente posible (más de 45°): ${q.imposibles.slice(0,3).map(x=>fmtg(x[0])+'→'+fmtg(x[1])+' m').join(', ')}; esa parte no es confiable.`;
+  if(q.debiles.length>=2)t+=` Desde AB/2 = ${fmtg(Math.min(...q.debiles))} m la señal es muy débil (menos de 0,05 Ω): esas lecturas pueden estar en el ruido.`;
+  if(q.mnFijo)t+=' Se midió con MN fijo de principio a fin, sin empalmes.';
+  if(q.cortado)t+=` El sondeo se planeó hasta AB/2 = ${fmtg(q.cortado.plan)} m pero solo se midió hasta ${fmtg(q.cortado.med)} m: no es un sondeo completo.`;
+  const ft=c.ft=formaTerreno(s);
+  if(ft){const nom={canada:'en una cañada o valle (los dos extremos de la línea quedan más altos que el centro)',loma:'en una loma o filo (los dos extremos quedan más bajos que el centro)',ladera:'en una ladera (un extremo más alto que el otro)',plano:'en terreno casi plano'}[ft.f];
+    t+=` Terreno: la línea está ${nom}, con pendiente de hasta ${fmt(ft.pend,0)} %.`;
+    if(ft.f==='canada'&&c.ctx&&c.ctx.t==='dura')t+=' Entre cerros de roca, bajo la cañada la roca suele estar cerca de la superficie.';
+    if(ft.f==='loma')t+=' En las lomas el agua se escurre y el nivel suele estar más hondo.';
+    if(ft.pend>10)t+=' Con esa pendiente, la parte profunda de la curva es menos confiable, aunque la app corrija la geometría.'}
+  const pr=c.P&&proteccionS(c);if(pr&&c.P.top>1.5)t+=` Protección de la zona favorable: las capas de encima suman S = ${fmt(pr.S,2)} siemens, protección ${pr.cls} frente a la contaminación (escala de Oladapo y otros, 2004).`;
+  const ec=ecSEV(s);if(ec>0){const rw=10000/ec;t+=` Agua medida: ${fmtg(ec)} µS/cm (resistividad del agua ${fmt(rw,1)} Ω·m), ${ec<=1000?'dentro':'por encima'} del máximo de 1.000 µS/cm de la Resolución 2115 de 2007 para consumo humano.`;
+    const baja=c.L.find(l=>l.r<8&&l.top<c.zmax&&l.top>1.5);if(baja&&rw>=10)t+=` Con agua así de dulce, una arena saturada daría más de unos 25 Ω·m; por eso la capa de ${m1(baja.r)} Ω·m es más probablemente arcilla que agua salobre (si el agua medida es del mismo nivel).`}
+  return t}
+/** si la capa con agua de un sondeo queda abierta, buscar un sondeo vecino (≤ 100 m) que sí vea su base */
+function distSEV(a,b){const p=[num(a.lat),num(a.lon)],q=[num(b.lat),num(b.lon)];if(p[0]!=null&&p[1]!=null&&q[0]!=null&&q[1]!=null)return kmEntre(p[0],p[1],q[0],q[1])*1000;
+  const la=(a.linea||'').trim(),lb=(b.linea||'').trim(),xa=num(a.x),xb=num(b.x);return la&&la===lb&&xa!=null&&xb!=null?Math.abs(xa-xb):null}
+function vecinosSEV(C){
+  for(const c of C){if(!c.P||!c.P.abierto)continue;let best=null;
+    for(const o of C){if(o===c)continue;const d=distSEV(c.s,o.s);if(d==null||d>100)continue;
+      const r=o.L.find(l=>(l.cl==='roca'||l.cl==='salobre')&&l.top>1.5&&l.top<o.zmax);if(!r)continue;
+      let z=r.top;const a1=num(c.s.alt),a2=num(o.s.alt);if(a1!=null&&a2!=null&&!c.s.altAuto&&!o.s.altAuto)z=r.top+(a1-a2);
+      if(!best||d<best.d)best={d,z,n:o.s.nombre,cl:r.cl,rr:r.r}}
+    if(best&&best.z>c.P.top+1){const chk=baseVecinoCompatible(c,best.z,best.rr);
+      if(!chk.ok){c.P.vecRechazo={n:best.n,z:best.z,cl:best.cl,e:chk.e,dist:best.d};continue}
+      c.P.botVec=best.z;c.P.vecino=best.n;c.P.clVec=best.cl;c.P.dist=best.d;c.P.espVec=Math.min(best.z,c.zmax+5)-c.P.top}}}
+/** v24d: ¿aceptan los datos de este sondeo la capa que el vecino encontró a la profundidad z? Se agrega esa capa al modelo propio y se mira el error. */
+function baseVecinoCompatible(c,z,rr){const M=c.M,zs=espesores(M),rho=[],h=[];
+  for(let i=0;i<M.rho.length;i++){const top=i?zs[i-1]:0;if(top>=z-0.3)break;rho.push(M.rho[i]);h.push(Math.min(i<zs.length?zs[i]:Infinity,z)-top)}
+  if(!rho.length)return{ok:true,e:c.rms};rho.push(rr);
+  const d=datosInv(c.s);if(!d.length)return{ok:true,e:c.rms};const e=SEV.rms(d.map(x=>x.rho),SEV.forward(d,{rho,h}));
+  return{ok:e<=Math.max(10,c.rms*1.6),e}}
+/** puntaje para escoger sondeo: no premia la capa abierta ni los datos malos */
+function puntajeP(c){const P=c.P;let e=P.abierto?(P.botVec?P.espVec:P.esp*0.5):P.esp;
+  if(c.q&&c.q.imposibles.length>=2)e*=0.7;if(c.q&&c.q.cortado)e*=0.8;return e}
+function textoDuraAbierto(b,prof){return `En roca dura no conviene perforar "hasta donde dé": el agua está en la roca alterada y en la capa fisurada que hay justo debajo, y las fisuras se van acabando hacia abajo. Para ver mejor dónde empieza la roca sana ayudan un SEV más largo (AB/2 de al menos ${Math.ceil(2*(prof+5)/10)*10} m) o una tomografía.`}
+function recomExtras(C){const r=[];
+  if(C.some(c=>c.q&&(c.q.debiles.length>=2||c.q.mnFijo)))r.push('Al repetir o ampliar un sondeo, abrir MN (empalmes) cuando la señal se vuelva pequeña, sin pasar de MN = AB/5, y medir el punto del empalme con los dos MN para comprobar que coinciden.');
+  if(C.some(c=>c.q&&c.q.imposibles.length))r.push('Revisar en campo los tramos que suben más de lo posible: contacto de los electrodos (mojar con agua y sal), cables y obstáculos cerca de la línea (cercas, tubos, cables enterrados). Si se repiten, el terreno cambia hacia los lados y conviene una tomografía.');
+  if(C.some(c=>c.ft&&(c.ft.f==='ladera'||c.ft.pend>10)))r.push('En ladera, tender la próxima línea siguiendo la curva de nivel (a la misma altura), no subiendo ni bajando la loma.');
+  if(C.some(c=>c.ctx&&c.ctx.t==='caribe'))r.push('Medir la conductividad del agua mientras se perfora y en la prueba de bombeo: si pasa de 1.000 µS/cm (Resolución 2115 de 2007) no es apta para consumo sin tratamiento. En sedimentos del Caribe el agua puede ser más dulce arriba y más salobre abajo (como en Pivijay): perforar más hondo no siempre da mejor agua.');
+  if(C.some(c=>!ecSEV(c.s)))r.push('Si hay un pozo o aljibe cerca, medir la conductividad de su agua y anotarla en el sondeo (pestaña Pozo): con ese dato la app distingue mejor entre arcilla y agua salobre.');
+  return r}
+
+/** datos con tantos tramos imposibles que no se puede fijar profundidad */
+function muyMalos(c){return!!(c.q&&c.q.imposibles.length>=4&&c.q.imposibles.length>=0.25*(c.n-1))}
+function razonEleccion(b,o2){let t='tiene la capa favorable para agua '+(b.P.abierto&&b.P.botVec?`mejor apoyada (unos ${fmt(b.P.espVec,0)} m, con la base que marca el ${b.P.vecino})`:b.P.abierto?`más gruesa (unos ${fmt(b.P.esp,0)} m), aunque no alcanzó a ver su fondo`:`más gruesa y con el fondo bien visto (unos ${fmt(b.P.esp,0)} m)`);
+  if(o2){if(o2.P.esp>b.P.esp&&(o2.P.abierto||(o2.q&&(o2.q.imposibles.length>=2||o2.q.cortado))))t+=`; el ${o2.s.nombre} muestra una capa de unos ${fmt(o2.P.esp,0)} m, pero ${o2.P.abierto?'no alcanzó a ver su fondo':'sus datos tienen tramos imposibles o quedó corto'}`;else t+=`, frente a unos ${fmt(o2.P.esp,0)} m del ${o2.s.nombre}`}
+  if(b.q&&b.q.imposibles.length>=2)t+='. Ojo: sus propios datos tienen tramos imposibles; conviene repetirlo antes de perforar';
+  return t}
+/** v25b: método de perforación (opción de la firma); por defecto rotación con lodo */
+const metPerf=()=>((S.opciones&&S.opciones.firma&&S.opciones.firma.perf)==='aire'?'aire':'lodo');
+const piloto=()=>{const v=num(S.opciones&&S.opciones.firma&&S.opciones.firma.piloto);return v>0?fmtg(v):'8'};
+/** v25c: sección propia del registro eléctrico (qué es, para qué, por qué, costo y tiempo, hueco piloto) */
+function REG_SECCION(dura){const aire=metPerf()==='aire';return [
+  ['Qué es','Es una prueba que se hace dentro del hueco recién perforado (el hueco piloto), antes de meter la tubería. Se baja una sonda que mide, metro a metro: la resistividad de cada capa, el potencial espontáneo (SP) y los rayos gamma naturales.'],
+  ['Para qué sirve','Muestra dónde están las capas que pueden dar agua (arena, grava o roca fracturada) y dónde hay arcilla, que no da agua y tapa los filtros; los rayos gamma marcan la arcilla, porque emite más radiación natural que la arena o la roca limpia. La resistividad y el SP indican si el agua de cada capa es dulce o salobre. Con eso se decide hasta dónde se entuba, dónde van los filtros y qué capas se sellan.'],
+  ['Por qué se recomienda','El sondeo eléctrico se hace desde la superficie y da una idea general de las capas. El registro mide dentro del pozo, capa por capa, y con más detalle. Sin él, los filtros se ponen a ojo: se puede dejar agua buena por fuera o meter agua salobre al pozo, y un pozo mal diseñado cuesta mucho más que el registro.'+(dura&&!aire?' Con rotación y lodo el hueco queda lleno, y el registro sirve también en roca dura: las fracturas con agua suelen salir como tramos de resistividad más baja.':'')],
+  ['Costo y tiempo','No es obligatorio, pero es muy recomendable. Lo hace una persona o empresa con un equipo especial y tiene su propio costo, que se acuerda con quien haga la perforación: puede ir dentro del contrato del pozo o por aparte. Hay que programarlo con anticipación, para que el equipo de registro llegue apenas se termine el hueco piloto: el hueco se debe registrar pronto, antes de que se dañen las paredes o se asiente el lodo, y mientras tanto la perforación queda en espera. Algunas autoridades ambientales lo piden para aprobar el diseño del pozo.'],
+  ['Cómo se hace en la obra',`Primero se perfora un hueco piloto de unas ${piloto()} pulgadas hasta la profundidad que se defina en el campo. Se toma el registro y se compara con las muestras de cada metro, la rata de perforación${aire?'':' y las pérdidas de lodo'}. Con eso se decide el diseño final del pozo y después se termina (ampliación si hace falta, tubería, filtros y grava).`+(aire&&dura?' Con martillo y aire el hueco suele quedar seco arriba y el registro sirve poco; en ese caso se anotan las fracturas con agua y el caudal del soplado (el agua que el aire saca del hueco).':'')]]}
+const REG_QUE='El registro eléctrico es otra prueba, distinta del sondeo: se hace dentro del hueco ya perforado, antes de meter la tubería. Se baja una sonda que mide, metro a metro, la resistividad (muestra las capas de arena, grava o roca fracturada con agua y si el agua es dulce o salobre), el potencial espontáneo o SP (ayuda a separar las capas permeables de las arcillas y a ver si el agua es más dulce o más salada) y los rayos gamma naturales (marcan las capas de arcilla, que emiten más radiación natural que la arena o la roca limpia). Con eso se decide dónde van los filtros y qué capas se sellan. Sin el registro, los filtros se ponen a ojo, y se puede dejar agua buena por fuera o meter agua salobre al pozo. Su costo es pequeño frente al de un pozo mal diseñado.';
+const SEV_QUE='El sondeo eléctrico vertical (SEV) es una prueba que se hace desde la superficie, antes de perforar. Se clavan cuatro varillas en el suelo, se pasa una corriente eléctrica y se mide cómo responde el terreno. La arcilla, la arena con agua, el agua salada y la roca dejan pasar la corriente de forma distinta; así se estima qué capas hay debajo y dónde es más probable encontrar agua. Sirve para escoger el sitio y la profundidad, y evita perforar a ciegas. El sondeo no ve el agua directamente: ve materiales donde puede haberla.';
+const AGUA_SOLO_BOMBEO='La única forma de saber cuánta agua da el pozo y de qué calidad es con la prueba de bombeo y el análisis físico-químico (y microbiológico, si es para consumo). Ni el sondeo ni la perforación lo pueden asegurar antes.';
+/** profundidad como estimado: puede quedar más corta o más larga */
+function PROF_FLEX(prof,dura,abierto){const lodo=metPerf()==='lodo';
+  const corta=dura?`si antes aparece roca sana (firme), el pozo se termina ahí, porque esa roca casi no tiene agua y perforarla${lodo?' con rotación y lodo':''} toma mucho tiempo, desgasta el equipo y no aumenta el caudal; seguir no es rentable ni mejora el pozo`
+    :'si antes se acaban las capas de arena o grava con agua, o el registro eléctrico muestra que más abajo el agua es salobre, el pozo se termina ahí';
+  const larga=abierto?(dura?`si al llegar a unos ${prof} m siguen saliendo roca alterada o fracturada${lodo?', pérdidas de lodo':''} u otras señales de agua, se puede seguir más hondo, porque el sondeo no alcanza a ver qué hay debajo`
+    :`si al llegar a unos ${prof} m siguen saliendo capas de arena o grava con agua, se puede seguir más hondo, porque el sondeo no alcanza a ver qué hay debajo`):'';
+  return `Esa profundidad es un estimado, no una meta fija: ${corta}${larga?'; y '+larga:''}. La profundidad final la decide el perforador en el campo, con las muestras, la rata de perforación${lodo?', las pérdidas de lodo':''} y el registro eléctrico.`}
+/** v25: registro eléctrico del hueco piloto */
+function REG_ELEC(dura){return `Se recomienda tomar un registro eléctrico en el hueco piloto (de unas ${piloto()} pulgadas), antes de entubar: dice dónde van los filtros y si el agua es dulce o salobre. Tiene su propio costo y se debe programar con anticipación. Ver la sección «Registro eléctrico» del informe.`+(metPerf()==='aire'&&dura?' En roca dura perforada con martillo y aire, el hueco suele quedar seco arriba y el registro sirve poco; en ese caso, anotar la profundidad de cada fractura con agua y medir el caudal del soplado (el agua que el aire saca del hueco) cada vez que aparezca agua nueva.':'')}
+/** señales en la perforación y desarrollo del pozo */
+function SENALES_PERF(dura){return metPerf()==='aire'?'':('Durante la perforación con lodo, anotar en la planilla la profundidad de cada pérdida de lodo (el tanque baja porque el lodo se va por una zona abierta), cada cambio en la rata de perforación (la broca avanza más rápido o cae) y cada cambio en el ripio'+(dura?' (roca podrida, arena de roca, óxidos o cuarzo suelto)':'')+'. Son las señales de las zonas que pueden dar agua. Después de entubar, desarrollar bien el pozo: lavar con agua limpia y dispersante, y pistonear o limpiar con compresor hasta que el agua salga clara'+(dura?', porque el lodo de bentonita puede tapar las fracturas y el pozo rendiría menos':'')+'. Solo después se hace la prueba de bombeo.')}
+const RESPONSABILIDAD='Responsabilidades: este estudio indica dónde es más probable encontrar agua; no garantiza que la haya ni cuánta. La profundidad del estudio es un estimado, no un compromiso: el pozo puede quedar más corto (por ejemplo, si sale roca sana) o más largo (si siguen las capas con agua). La profundidad final y el diseño del pozo (tubería y filtros) los decide el perforador en el campo, con las muestras, la rata de perforación y el registro eléctrico. Si el registro no muestra capas con agua útil, el cliente decide si se entuba o se abandona el hueco. El número final de metros puede variar respecto a la profundidad estimada: se recomienda acordar con el perforador el valor por metro y un tope máximo antes de empezar. '+AGUA_SOLO_BOMBEO;
 function sugerencias(sevs,E){const C=sevs.map(capasSEV).filter(Boolean),F=S.opciones.firma,concl=[],recom=[],K=geoContexto(sevs),hG=K&&K.h;
   if(!C.length)return{concl:'Ningún sondeo tiene todavía modelo de capas. Calcula las capas (pestaña Capas) y vuelve a generar las sugerencias.',recom:''};
   const ab=Math.max(...C.map(c=>c.abmax)),arr=sevs.some(s=>typeof esSemi==='function'&&esSemi(s))?'semi-Schlumberger':'Schlumberger';
   concl.push(`Se ${C.length===1?'interpretó un sondeo':'interpretaron '+C.length+' sondeos'} con arreglo ${arr} y aperturas AB/2 de hasta ${fmtg(ab)} m; con esas aperturas el subsuelo se puede interpretar hasta unos ${fmt(ab/2,0)} m de profundidad. Más abajo, el sondeo no da información confiable.`);
   for(const c of C){const P=paquete(c);c.P=P;
-    const capas=c.L.map(l=>`${l.bot===Infinity?'desde '+m1(l.top)+' m':m1(l.top)+'–'+m1(l.bot)+' m'}: ${m1(l.r)} Ω·m (${l.top>=c.zmax?'por debajo de la profundidad confiable':c.cal?l.mat:descGeo(l.cl,hG)})`).join('; ');
+    const capas=c.L.map(l=>`${l.bot===Infinity?'desde '+m1(l.top)+' m':m1(l.top)+'–'+m1(l.bot)+' m'}: ${m1(l.r)} Ω·m (${l.top>=c.zmax?'por debajo de la profundidad confiable':(c.cal||c.fab)?l.mat:descGeo(l.cl,hG)})`).join('; ');
     const cal=c.rms<5?'buen ajuste':c.rms<=10?'ajuste aceptable':'ajuste pobre: los resultados deben tomarse con reserva';
     let t=`${c.s.nombre}: modelo de ${c.L.length} capas, con error de ${fmt(c.rms,1)} % (${cal}). ${capas}.`;
-    if(P){const zl=c.abmax*2/3,verBase=isFinite(P.botReal)&&P.botReal<=zl;t+=` La zona de mayor interés para agua va desde ${m1(P.top)} m hasta ${verBase?m1(P.botReal)+' m':'más de '+fmt(c.zmax,0)+' m (el sondeo no alcanza a ver con claridad su base)'}.`}
+    if(P){const zl=c.zmax,verBase=isFinite(P.botReal)&&P.botReal<=zl;t+=` La zona favorable para buscar agua va desde ${m1(P.top)} m hasta ${verBase?m1(P.botReal)+' m':'más de '+fmt(c.zmax,0)+' m (el sondeo no alcanza a ver con claridad su base)'}; el sondeo no ve el agua directamente, sino materiales donde puede haberla.`}
     else t+=' No se identifica una capa con características claras de acuífero dentro de la profundidad investigada.';
-    const sal=c.L.find(l=>l.cl==='salobre'&&l.top>1.5&&l.top<c.zmax);if(sal)t+=` Desde ${m1(sal.top)} m aparece una capa muy conductora (${m1(sal.r)} Ω·m), que puede ser arcilla o agua salobre.`;
+    const sal=c.L.find(l=>l.cl==='salobre'&&l.top>1.5&&l.top<c.zmax);if(sal)t+=` Desde ${m1(sal.top)} m aparece una capa muy conductora (${m1(sal.r)} Ω·m), que puede ser ${grafitoPosible(c)?'esquisto con grafito, arcilla o agua salobre (esta última solo si el sitio está cerca del mar)':'arcilla o agua salobre'}.`;
     const roc=c.L.find(l=>l.cl==='roca'&&l.top>1.5&&l.top<c.zmax);if(roc)t+=` A partir de ${m1(roc.top)} m el material es muy resistivo (${fmt(roc.r,0)} Ω·m): probablemente roca o material seco.`;
     if(c.n<8)t+=` Tiene solo ${c.n} medidas útiles: conviene repetirlo con más aperturas.`;
-    {const mal=c.rms>10||c.n<8;t+=!P?' Consejo: con este sondeo no se recomienda perforar.':mal?' Consejo: repetirlo, con más medidas o mejor ajuste, antes de decidir.':' Consejo: sirve para ubicar el pozo.'}
+    t+=extrasSEV(c);{const mal=c.rms>10||c.n<8||(c.q&&c.q.imposibles.length>=2);t+=!P?' Consejo: con este sondeo no se recomienda perforar.':mal?' Consejo: repetirlo, con más medidas o mejor ajuste, antes de decidir.':' Consejo: sirve para ubicar el pozo.'}
     concl.push(t)}
-  const cand=C.filter(c=>c.P).sort((a,b)=>b.P.esp-a.P.esp||a.rms-b.rms),b=cand[0];
+  vecinosSEV(C);const cand=C.filter(c=>c.P&&!muyMalos(c)).sort((a,b)=>puntajeP(b)-puntajeP(a)||a.rms-b.rms),b=cand[0];concl.push(tablaUsada(C));
+  if(C.some(c=>grafitoPosible(c)&&c.L.some(l=>l.cl==='salobre'&&l.top>1.5&&l.top<c.zmax)))concl.push('Aviso sobre las capas muy conductoras: el sitio está en esquistos según el mapa del SGC. Algunos esquistos traen grafito, que conduce la electricidad casi como un metal y baja la resistividad a menos de 5 Ω·m aunque no haya agua salada. Por eso, lejos del mar, esas capas no deben leerse como agua salada sin comprobarlo. Cómo salir de dudas: medir la conductividad del agua de un pozo o aljibe cercano; al perforar, ver si el ripio sale negro, brillante y mancha los dedos (grafito); y, cuando el equipo lo permita, un sondeo de polarización inducida (IP), que separa el grafito y la arcilla del agua salada (UBC, Geophysics for Practicing Geoscientists; Flores Orozco y otros, EGU 2020).');
   for(const t of conclGeo(K,C,b))concl.splice(concl.length,0,t);
-  if(C.length>1&&b)concl.push(`El sondeo con mejor perspectiva es el ${b.s.nombre}, que muestra el paquete favorable más espeso (unos ${fmt(b.P.esp,0)} m dentro de lo interpretable).`);
+  if(C.length>1&&b)concl.push(`El sondeo con mejor perspectiva es el ${b.s.nombre}, que muestra la zona favorable mejor definida (unos ${fmt(b.P.botVec?b.P.espVec:b.P.esp,0)} m dentro de lo interpretable${b.P.abierto?(b.P.botVec?'; su base no se ve, pero el '+b.P.vecino+' sugiere que termina hacia los '+m1(b.P.botVec)+' m':'; ojo: este sondeo no alcanzó a ver la base de esa capa'):''}).`);
   concl.push('Las resistividades indican materiales probables, no seguros: un mismo valor puede corresponder a materiales distintos según la humedad y la salinidad del agua. Solo la perforación confirma lo que hay.');
   {const pz=E&&pozosTexto(E);if(pz)concl.push(pz+' Conviene comparar la profundidad del agua de los sondeos con la de estos pozos: si concuerdan, la interpretación es más confiable.')}
-  if(b){const zlim=b.abmax*2/3,sig=b.L.find(l=>Math.abs(l.top-b.P.botReal)<1e-6),roc=sig&&(sig.cl==='roca'||sig.cl==='salobre')?sig:null,sigue=sig&&sig.cl==='favorable';
+  let RES={b:null};
+  if(b){const zlim=b.zmax,sig=b.L.find(l=>Math.abs(l.top-b.P.botReal)<1e-6),roc=sig&&(sig.cl==='roca'||sig.cl==='salobre')?sig:null,sigue=sig&&sig.cl==='favorable';
     let prof,abierto=false,nota='';
-    if(roc&&roc.top<=zlim){prof=Math.max(6,Math.ceil(roc.top));nota=`, sin entrar en la capa de ${fmt(roc.r,0)} Ω·m que empieza a ${m1(roc.top)} m (posible ${roc.cl==='salobre'?'agua salobre':'roca o material seco'})`}
+    if(roc&&roc.top<=zlim){prof=Math.max(6,Math.ceil(roc.top));nota=`, sin entrar en la capa de ${fmt(roc.r,0)} Ω·m que empieza a ${m1(roc.top)} m (posible ${roc.cl==='salobre'?txtSal(b):'roca o material seco'})`}
     else if(isFinite(b.P.botReal)&&b.P.botReal<=zlim){prof=Math.max(6,Math.ceil(b.P.botReal))}
-    else{abierto=true;prof=Math.floor(zlim)}
-    if(C.length>1){const o2=cand[1];recom.push(`Sondeo recomendado para trabajar: el ${b.s.nombre}. Razón: tiene la capa favorable para agua más gruesa (unos ${fmt(b.P.esp,0)} m${o2?', frente a unos '+fmt(o2.P.esp,0)+' m del '+o2.s.nombre:''}) y un ajuste de ${fmt(b.rms,1)} % con ${b.n} medidas útiles. Es un criterio de la app basado en el espesor de la capa favorable y en el ajuste; la decisión final es de quien perfora.`)}
-    recom.push(`Perforar un pozo exploratorio en el sitio del ${b.s.nombre} (estaca del centro${xyOK(b.s)?', '+coordTexto(b.s):''}) hasta unos ${prof} m de profundidad${nota}. Esta profundidad llega hasta la base de la capa con agua sin pasarse de lo que el sondeo ve con seguridad (aproximadamente un tercio de la línea AB).`);
-    if(abierto||(sigue&&!roc))recom.push(`El material favorable para agua parece seguir por debajo de ${fmt(Math.min(prof,zlim),0)} m. Si al perforar sigue saliendo arena o grava con agua, se puede bajar un poco más; para saber con certeza hasta dónde llega, antes conviene un SEV más largo en el mismo sitio (AB/2 de al menos ${Math.ceil((prof+10)/10)*10} m).`);
-    {const op=E&&E.objetivo&&num(E.objetivo.prof);if(op){if(op>b.abmax*2/3)recom.push(`Querías explorar hasta ${fmtg(op)} m, pero estos sondeos solo ven con seguridad hasta unos ${fmt(b.abmax/2,0)}–${fmt(b.abmax*2/3,0)} m. Para llegar a ${fmtg(op)} m con confianza haría falta un SEV más largo (AB/2 de ${abMaxParaProf(op)[0]} a ${abMaxParaProf(op)[1]} m).`)}}
-    if(b.P.top<=6)recom.push(`Segunda opción: en el sitio del ${b.s.nombre} se puede abrir un aljibe (pozo excavado ancho, de 1,5 a 3 m de diámetro) hasta la zona con agua, que aquí empieza alrededor de los ${m1(b.P.top)} m. El aljibe junta el agua que entra despacio por las paredes y el fondo; conviene cuando el agua está somera y el caudal puede ser bajo, como en este caso.`);
+    else if(b.P.botVec&&b.P.botVec<=zlim+5){prof=Math.max(6,Math.ceil(b.P.botVec));nota=`, que es donde el ${b.P.vecino} (a unos ${fmt(b.P.dist,0)} m) encontró ${b.P.clVec==='salobre'?'una capa muy conductora (posible '+txtSal(b)+')':'material muy resistivo (posible roca)'}; este sondeo no alcanzó a ver esa base`}
+    else{abierto=true;prof=Math.max(6,Math.round(zlim));const vr=b.P.vecRechazo;if(vr)nota=`. El ${vr.n} (a unos ${fmt(vr.dist,0)} m) encontró ${vr.cl==='salobre'?'una capa muy conductora':'material muy resistivo (posible roca)'} hacia los ${m1(vr.z)} m, pero los datos de este sondeo no lo aceptan: si esa capa estuviera aquí a esa profundidad, el error del ajuste subiría de ${fmt(b.rms,1)} % a ${fmt(vr.e,0)} %. Debajo de este sondeo esa capa está más honda (o no existe), algo común cuando el sondeo está más abajo en la ladera, donde la roca alterada es más gruesa`}
+    RES={b,prof,abierto,dura:!!(hG&&(hG.k==='cristalina'||hG.k==='volcanica')),mal:b.rms>10||b.n<8||(b.q&&b.q.imposibles.length>=2)};
+    if(C.length>1){const o2=cand[1];recom.push(`Sondeo recomendado para trabajar: el ${b.s.nombre}. Razón: ${razonEleccion(b,o2)}. Su ajuste es de ${fmt(b.rms,1)} % con ${b.n} medidas útiles. Es un criterio de la app basado en el espesor de la capa favorable, en si el sondeo alcanza a ver su fondo, en la calidad de los datos y en el ajuste; la decisión final es de quien perfora.`)}
+    recom.push(`Perforar un pozo exploratorio en el sitio del ${b.s.nombre} (estaca del centro${xyOK(b.s)?', '+coordTexto(b.s):''}) con una profundidad estimada de unos ${prof} m${nota}. ${abierto?'Es lo más hondo que el sondeo ve con seguridad (la mitad de AB/2, es decir, un cuarto de la línea AB).':'Llega hasta la base de la zona favorable sin pasarse de lo que el sondeo ve con seguridad (la mitad de AB/2, es decir, un cuarto de la línea AB).'} ${PROF_FLEX(prof,!!(b.ctx&&b.ctx.t==='dura'),abierto||(sigue&&!roc))}`);
+    if((abierto||(sigue&&!roc))&&b.ctx&&b.ctx.t==='dura')recom.push(textoDuraAbierto(b,prof));else if(abierto||(sigue&&!roc))recom.push(`El material favorable para agua parece seguir por debajo de ${fmt(Math.min(prof,zlim),0)} m. Para saber con certeza hasta dónde llega, antes de perforar conviene un SEV más largo en el mismo sitio (AB/2 de al menos ${Math.ceil(2*(prof+5)/10)*10} m).`);
+    {const op=E&&E.objetivo&&num(E.objetivo.prof);if(op){const otro=C.filter(o=>o!==b&&o.zmax>=op).sort((x,y)=>y.zmax-x.zmax)[0];if(op>b.zmax)recom.push(`Querías explorar hasta ${fmtg(op)} m, pero el ${b.s.nombre} solo ve con seguridad hasta unos ${fmt(b.zmax,0)} m${otro?` (el ${otro.s.nombre} sí llega a unos ${fmt(otro.zmax,0)} m, pero en su propio sitio)`:''}. Para llegar a ${fmtg(op)} m con confianza haría falta un SEV más largo (AB/2 de ${abMaxParaProf(op)[0]} a ${abMaxParaProf(op)[1]} m).`)}}
+    if(b.P.top<=6)recom.push(`Segunda opción: en el sitio del ${b.s.nombre} se podría abrir un aljibe (pozo excavado ancho, de 1,5 a 3 m de diámetro), porque la zona favorable empieza cerca de la superficie (unos ${m1(b.P.top)} m). Solo conviene si el nivel del agua está somero, y eso se confirma con un pozo o aljibe vecino, o al perforar: el sondeo no dice a qué profundidad sale el agua. El aljibe junta el agua que entra despacio por las paredes y el fondo; sirve cuando el caudal puede ser bajo.`);
     recom.push(hG&&(hG.k==='cristalina'||hG.k==='volcanica'||hG.k==='carbonatada')?'Durante la perforación, tomar una muestra del material cada metro y anotar a qué profundidad aparece el agua y las fracturas.':'Durante la perforación, tomar una muestra del material cada metro y anotar a qué profundidad aparece el agua. Ranurar la tubería solo frente a las capas de arena o grava con agua, y poner filtro de grava.');
+    {const du=!!(hG&&(hG.k==='cristalina'||hG.k==='volcanica')),sp=SENALES_PERF(du);if(sp)recom.push(sp);recom.push(REG_ELEC(du))}
     for(const t of recomGeo(K,b))recom.push(t);
     if(cand.length>1)recom.push(`Como otra opción de sitio queda el ${cand[1].s.nombre}.`)}
-  else recom.push('Con estos resultados no se recomienda perforar todavía. Conviene hacer SEV adicionales en otros puntos del predio (zonas bajas, cerca de cauces o de pozos que tengan agua) y con aperturas mayores.');
+  else recom.push((C.some(muyMalos)?'Los datos tienen demasiados tramos imposibles (la curva sube más de lo que permite la física) para fijar una profundidad. ':'')+'Con estos resultados no se recomienda perforar todavía. Conviene hacer SEV adicionales en otros puntos del predio (zonas bajas, cerca de cauces o de pozos que tengan agua) y con aperturas mayores.');
   if(C.some(c=>c.L.some(l=>l.cl==='salobre'&&l.top>1.5)))recom.push('Si el pozo atraviesa capas muy conductoras (posible agua salobre), aislarlas con sello de cemento o bentonita y no ranurar la tubería frente a ellas.');
-  if(C.some(c=>c.rms>10||c.n<8))recom.push('Repetir los sondeos con ajuste pobre o con pocas medidas antes de tomar una decisión definitiva.');
+  if(C.some(c=>c.rms>10||c.n<8||(c.q&&c.q.imposibles.length>=2)))recom.push('Repetir los sondeos con ajuste pobre, con pocas medidas o con tramos imposibles antes de tomar una decisión definitiva.');
+  for(const t of recomExtras(C))recom.push(t);
   recom.push('Terminado el pozo, hacer una prueba de bombeo para conocer el caudal, y un análisis fisicoquímico y microbiológico del agua antes de usarla para consumo.');
   const D=typeof DEPTOS!=='undefined'&&sevs[0]?DEPTOS[sevs[0].depto]:null;
   recom.push(`Tramitar ante ${D?D.car:'la autoridad ambiental de la zona'} el permiso de prospección y exploración de aguas subterráneas y, después, la concesión de aguas.`);
   recom.push('Ubicar el pozo lejos de pozos sépticos, letrinas, corrales y otras fuentes de contaminación, con las distancias que exija la autoridad ambiental, y proteger la boca del pozo.');
   if(!sevs.some(s=>s.pozo&&s.pozo.capas&&s.pozo.capas.length))recom.push('Cuando se perfore, anotar la columna del pozo en la pestaña Pozo del sondeo: así se calibra la tabla de resistividades de la zona para los próximos estudios.');
-  return{concl:concl.join('\n'),recom:recom.join('\n')}}
+  return{concl:concl.join('\n'),recom:recom.join('\n'),res:RES}}
+/** v25: resumen corto para el cliente */
+function resumenCliente(sevs){let r;try{r=sugerencias(sevs,{}).res}catch(e){return null}if(!r)return null;const o=[];
+  if(!r.b){o.push('Posibilidad de encontrar agua: BAJA con estos sondeos. No se recomienda perforar todavía; ver las recomendaciones (otros puntos del predio o sondeos más largos).')}
+  else{const P=r.b.P,niv=r.dura||r.mal||P.esp<8?'MEDIA':'BUENA',lodo=metPerf()==='lodo';
+    o.push(`Posibilidad de encontrar agua: ${niv}. ${r.dura?'El sondeo muestra roca alterada y fracturada, que es donde se encuentra el agua en este tipo de roca, pero no puede asegurar que haya agua ni cuánta; en roca dura los caudales suelen ser bajos a moderados.':'El sondeo muestra materiales donde puede haber agua, pero no puede asegurar que la haya ni cuánta.'}${r.mal?' Los datos tienen fallas: conviene repetir el sondeo antes de una inversión grande.':''}`);
+    o.push(`Dónde perforar: en el sitio del ${r.b.s.nombre} (estaca del centro). La zona más favorable para buscar agua va de unos ${m1(P.top)} m hasta unos ${r.prof} m${r.abierto?' o más (el sondeo no ve más abajo)':''}. El sondeo no ve el agua directamente: a qué profundidad sale y cuánta hay se sabe al perforar.`);
+    o.push(`Profundidad estimada: unos ${r.prof} m, que es lo más hondo que el sondeo ve con seguridad; no es una meta fija. ${r.dura?'Si sale roca firme antes, el pozo se termina ahí; s':'S'}i siguen saliendo ${r.dura?'roca fracturada':'capas con agua'}${r.dura&&lodo?' o pérdidas de lodo':''}, se puede seguir más hondo. La profundidad final la decide el perforador en el campo.`)}
+  if(!r.b){o.push('Qué sigue: hacer sondeos adicionales en otros puntos del predio (zonas bajas, cerca de cauces o de pozos que tengan agua) y con aperturas mayores, antes de decidir si se perfora.');
+    o.push('Lo que este estudio no garantiza: que haya o no haya agua en todo el predio; solo describe los puntos medidos.');o.push({b:AGUA_SOLO_BOMBEO});return o}
+  o.push(`Registro eléctrico (muy recomendado): se hace en el hueco piloto de unas ${piloto()} pulgadas, antes de entubar, y dice dónde van los filtros, dónde hay arcilla y si el agua es dulce o salobre. Tiene su propio costo, que se acuerda con quien haga la perforación, y se debe programar con anticipación.`);
+  o.push(`Qué sigue: 1) perforar un hueco piloto de unas ${piloto()} pulgadas${metPerf()==='lodo'?', anotando las pérdidas de lodo y los cambios de rata':''}; 2) ${r.b&&r.dura&&metPerf()==='aire'?'anotar las fracturas con agua y el caudal del soplado (y tomar el registro eléctrico si el hueco tiene agua)':'tomar el registro eléctrico: es lo que dice dónde van los filtros'}; 3) entubar y ${metPerf()==='lodo'?'desarrollar el pozo (lavarlo hasta que el agua salga clara)':'limpiar el pozo'}; 4) prueba de bombeo; 5) análisis del agua.`);
+  o.push('Lo que este estudio no garantiza: que haya agua ni cuánta. Indica dónde es más probable encontrarla.');
+  o.push({b:AGUA_SOLO_BOMBEO});
+  return o}
 
 /* ---- vista ---- */
 function vEstudio(){const E=estActual();if(!E)return barra('Informe del estudio','',true)+'<main><p>No se encontró el estudio.</p></main>';
@@ -1561,9 +1760,10 @@ function vEstudio(){const E=estActual();if(!E)return barra('Informe del estudio'
   const F=S.opciones.firma,sevs=sevsDe(E),faltan=E.fotos.filter(f=>!FOTO_URL[f.id]);if(faltan.length)cargarFotos(faltan);satAlMostrar(E,V.est);
   const inp=(k,t,ph='',src='est')=>`<label class="f">${t}<input data-${src}="${k}" value="${esc((src==='est'?E:F)[k]||'')}" placeholder="${esc(ph)}"></label>`;
   const help=ayuda(`<ol><li>Elige los <b>sondeos</b> que entran en el informe (los de una misma línea ya vienen marcados). Lo que marques aquí es lo que sale en el informe, en la portada y en las páginas de adentro.</li>
+    <li>En <b>datos de la empresa</b> están el <b>método de perforación</b> (rotación con lodo o martillo con aire) y el <b>diámetro del hueco piloto</b> (8 pulgadas por defecto). Con eso el informe da los consejos que corresponden: con lodo, registro eléctrico, pérdidas de lodo y desarrollo del pozo; con aire, el caudal del soplado.</li>
     <li><b>Nombre del proyecto</b>: si no lo escribes, la app lo arma con los sondeos marcados (si son del mismo lugar usa ese lugar; si no, junta sus nombres) y se actualiza al cambiar las casillas. Si lo escribes tú, la app respeta tu texto; bórralo para volver al automático.</li>
     <li><b>Imagen satelital</b> (en las fotos): con internet se pone sola al abrir el informe, con la ubicación de los sondeos (una vista limpia y otra con los SEV marcados). El botón <b>Traer satelital automática</b> la vuelve a bajar. Si pusiste una captura a mano, la app no la cambia. Si dice que faltan coordenadas, ponlas en la pestaña Sitio de cada sondeo.</li>
-    <li>Con varios sondeos, el informe trae un párrafo y un <b>consejo</b> por cada uno, una <b>tabla comparativa</b> y, en las recomendaciones, el <b>sondeo recomendado</b> con su razón (la capa con agua más gruesa y el mejor ajuste). Es un criterio de la app: la decisión final es de quien perfora.</li>
+    <li>Con varios sondeos, el informe trae un párrafo y un <b>consejo</b> por cada uno, una <b>tabla comparativa</b> y, en las recomendaciones, el <b>sondeo recomendado</b> con su razón (la zona favorable más gruesa y el mejor ajuste; un sondeo que no alcanzó a ver el fondo de esa capa, o que tiene tramos imposibles, cuenta menos). Es un criterio de la app: la decisión final es de quien perfora.</li>
     <li><b>Mapa geológico del SGC</b>: los sondeos a menos de 1 km comparten un solo mapa (el pie de figura dice cuáles). Un sondeo lejano lleva su propio mapa y su párrafo. Sale solo si el sondeo tiene coordenadas y se cargó la geología (con señal se carga sola en la pestaña <b>Sitio</b>, o sale de la zona guardada).</li>
     <li>Llena los <b>datos del informe</b>. Los de la empresa y quien firma se guardan para los próximos estudios.</li>
     <li>Toma las <b>fotos</b> del trabajo con este mismo celular, en cada casilla. La imagen satelital y el mapa geológico ya vienen solos; si prefieres capturas tuyas, elígelas de la galería (en la satelital puedes <b>marcar los SEV</b>).</li>
@@ -1592,6 +1792,8 @@ function vEstudio(){const E=estActual();if(!E)return barra('Informe del estudio'
     ${inp('elaboro','Elaboró (nombre)','','firma')}${inp('cargo','Profesión o cargo','Ej: Geólogo, técnico en perforación','firma')}
     ${inp('matricula','Matrícula o tarjeta profesional (si tiene)','','firma')}${inp('contacto','Teléfono o correo','','firma')}${inp('ciudad','Ciudad','Ej: Santa Marta','firma')}
     <label class="f">Equipo usado (sale en Metodología)<textarea data-firma="equipo" rows="3">${esc(F.equipo||EQUIPO_DEF)}</textarea></label>
+    <label class="f">Método de perforación (cambia los consejos del informe)<select data-firma="perf"><option value="lodo"${(F.perf||'lodo')==='lodo'?' selected':''}>Rotación con lodo</option><option value="aire"${F.perf==='aire'?' selected':''}>Martillo con aire (rotopercusión)</option></select></label>
+    ${inp('piloto','Diámetro del hueco piloto (pulgadas)','8','firma')}
     <label class="small" style="display:flex;gap:8px;align-items:center"><input type="checkbox" style="width:auto;min-height:0" data-estchk="borrador" ${E.borrador?'checked':''}>Marca de agua «DOCUMENTO DE PRUEBA – BORRADOR»</label>
   </section>
   <section class="card" style="display:flex;flex-direction:column;gap:12px"><b>3. Fotos</b>
@@ -2283,7 +2485,7 @@ const hayDatosPropios=()=>S.sondeos.some(s=>!s.ejemplo&&!s.demo&&!/San Fernando/
 function pendienteRespaldo(){const r=respInfo();return r.cambios&&hayDatosPropios()&&(!r.f||r.horas>=6)}
 function bannerRespaldo(){if(!pendienteRespaldo())return '';const r=respInfo();
   return `<div class="note warn" style="display:flex;flex-direction:column;gap:8px"><b>💾 Respaldo pendiente</b><span>Hay cambios sin respaldar (${respTexto(r)}). Tus datos viven solo en este navegador: si borras los datos de Chrome o cambias de celular, se pierden. Haz el respaldo y mándatelo por correo, Drive o WhatsApp.</span><button class="btn primary" data-a="respaldo">Respaldar ahora</button></div>`}
-const APP_VER='v23 (2-dic-2026)';
+const APP_VER='v25c (2-dic-2026)';
 function lineaRespaldo(){const r=respInfo();return `<div class="small muted">💾 ${respTexto(r).replace(/^./,c=>c.toUpperCase())}${r.cambios&&r.f?' · hay cambios nuevos':''}. · Versión de la app: ${APP_VER}</div>`}
 
 /* ---------- PDF propio (sin internet ni librerías) ---------- */
@@ -2337,6 +2539,7 @@ function controlCalidad(s,M){
   if(M&&d.length){const cal=SEV.forward(d,M);d.forEach((x,k)=>{const e=Math.abs(cal[k]-x.rho)/x.rho*100;if(e>10)obs.push(`AB/2 = ${fmtg(x.ab)} m: el modelo de la app difiere ${fmt(e,1)} % del dato.`)})}
   const abs=[...new Set(d.map(x=>x.ab))].sort((a,b)=>a-b);if(abs.length>1){const dec=Math.log10(abs[abs.length-1]/abs[0]),ppd=abs.length/Math.max(dec,0.1);
     if(ppd<5)obs.push(`Hay ${fmt(ppd,1)} distancias por década; se recomiendan 6 o más para definir bien la curva.`)}
+  if(typeof calidadTextos==='function')obs.push(...calidadTextos(s));
   return obs}
 async function informePDF(s,prog=()=>{},opt={}){
   const EST=opt.estudio||null;if(EST)s=EST.sevs[0];
@@ -2354,11 +2557,13 @@ async function informePDF(s,prog=()=>{},opt={}){
     const cab=()=>{const lines=cols.map(c=>String(c.t).split('\n')),hh=Math.max(...lines.map(l=>l.length))*10+6;
       P.rect(x0,y,W,hh,{fill:CAB});let x=x0;cols.forEach((c,j)=>{lines[j].forEach((l,k)=>P.text(c.al==='left'?x+4:c.al==='center'?x+c.w/2:x+c.w-4,y+11+k*10,l,sz,{bold:true,align:c.al||'right'}));x+=c.w});y+=hh};
     asegurar(rh*2+20);cab();
-    filas.forEach((f,k)=>{if(y+rh>800){nueva();cab()}if(o.zebra&&k%2)P.rect(x0,y,W,rh,{fill:'#F7F9F8'});
-      if(o.marcar&&o.marcar(k))P.rect(x0,y,W,rh,{fill:'#FBEFD9'});
+    filas.forEach((f,k)=>{const LS=o.wrap?cols.map((c,j)=>{const v=f[j]==null?'':String(f[j]);return c.al==='left'?envolver(v,sz,c.w-8):[v]}):null,nl=LS?Math.max(1,...LS.map(l=>l.length)):1,rk=o.wrap?Math.max(rh,nl*(sz+2.5)+6):rh;
+      if(y+rk>800){nueva();cab()}if(o.zebra&&k%2)P.rect(x0,y,W,rk,{fill:'#F7F9F8'});
+      if(o.marcar&&o.marcar(k))P.rect(x0,y,W,rk,{fill:'#FBEFD9'});
       let x=x0;cols.forEach((c,j)=>{const v=f[j]==null?'':String(f[j]);const col=o.color?o.color(k,j):null;
-        P.text(c.al==='left'?x+4:c.al==='center'?x+c.w/2:x+c.w-4,y+rh-4.5,c.al==='left'?v.slice(0,c.max||60):v,sz,{align:c.al||'right',color:col||'#000000'});x+=c.w});
-      P.line(x0,y+rh,x0+W,y+rh,{color:LN,w:0.4});y+=rh});y+=8};
+        if(LS)LS[j].forEach((l,i)=>P.text(c.al==='left'?x+4:c.al==='center'?x+c.w/2:x+c.w-4,y+sz+4+i*(sz+2.5),l,sz,{align:c.al||'right',color:col||'#000000'}));
+        else P.text(c.al==='left'?x+4:c.al==='center'?x+c.w/2:x+c.w-4,y+rh-4.5,c.al==='left'?v.slice(0,c.max||60):v,sz,{align:c.al||'right',color:col||'#000000'});x+=c.w});
+      P.line(x0,y+rk,x0+W,y+rk,{color:LN,w:0.4});y+=rk});y+=8};
   const caja=(x,yy,w,h,etq,val,sub)=>{P.rect(x,yy,w,h,{fill:'#F2F7F5',stroke:'#CFE3DC'});P.text(x+8,yy+14,etq,7.5,{color:GRIS});P.text(x+8,yy+33,val,14,{bold:true});if(sub)P.text(x+8,yy+46,sub,7,{color:GRIS})};
   // gráfica log-log con ambos modelos
   const grafica=(alto)=>{const C=curvaDatos(s,M,I);if(!C){parrafo('Sin medidas con resistividad.');return}
@@ -2389,7 +2594,7 @@ async function informePDF(s,prog=()=>{},opt={}){
       let ult=-99;
       m.rho.forEach((r,i)=>{const zt=i?z[i-1]:0,zb=i<z.length?z[i]:zmax,y1=Yz(zt),y2=Yz(zb),c=hexRho((Math.log10(r)-l0)/(l1-l0));
         P.rect(x,y1,w,Math.max(0.5,y2-y1),{fill:c,stroke:'#FFFFFF',w:0.8});
-        const ym=Math.max((y1+y2)/2+3,ult+10);P.text(x+w+6,ym,`${fmt(r,r<10?1:0)} Ohm·m · ${materialDe(s,r)}`.slice(0,58),7.5);ult=ym;
+        const ym=Math.max((y1+y2)/2+3,ult+10);P.text(x+w+6,ym,`${fmt(r,r<10?1:0)} Ohm·m · ${materialDe(s,r,zt,i<z.length?z[i]:Infinity)}`.slice(0,58),7.5);ult=ym;
         if(i<z.length){P.line(x-4,y2,x,y2,{color:GRIS});P.text(x-6,y2+3,`${fmt(zb,1)}`,7,{color:GRIS,align:'right'})}})});
     y=top+alto+14;P.text(40,y,'Colores de azul (conductor) a rojo (resistivo), en la misma escala para ambas columnas.',7.5,{color:GRIS});y+=10};
 
@@ -2405,14 +2610,23 @@ async function informePDF(s,prog=()=>{},opt={}){
       parrafo(`Estimación general por tipo de roca (consulta al SGC del ${gSit.fecha||'—'}). No reemplaza un estudio hidrogeológico ni una prueba de bombeo.`,{sz:7.5,color:GRIS})}
     else if(gSit===undefined&&tieneXY(s))parrafo('No se consultó el Servicio Geológico para este punto: se muestra solo el contexto regional del departamento.',{sz:8,color:GRIS});
     if(D){parrafo(`Autoridad ambiental: ${D.car}.`,{sz:9});
-      if(D.prov.length){subt(hs?'Contexto regional (provincias hidrogeológicas del departamento)':'Contexto hidrogeológico oficial');for(const k of D.prov){const pr=PROV[k];if(!pr)continue;parrafo(`Provincia ${pr.n} (${k})`,{sz:9,bold:true,extra:0});parrafo('Acuíferos: '+pr.acu,{sz:8.5,extra:0});parrafo('Calidad del agua: '+pr.agua,{sz:8.5,extra:pr.rho?0:4});if(pr.rho)parrafo('Resistividades reportadas: '+pr.rho,{sz:8.5})}
+      const sLoc=((typeof EST!=='undefined'&&EST&&EST.sevs)||[s]).find(x=>x&&x.municipio)||s,loc=acuLocal(sLoc),dura=hs&&(hs.k==='cristalina'||hs.k==='volcanica');
+      if(loc.length){subt('Acuífero de la zona (datos locales)');
+        for(const a of loc){parrafo(a.n,{sz:9,bold:true,extra:0});parrafo(a.t,{sz:8.5,extra:0});if(a.rho)parrafo('Resistividades: '+a.rho,{sz:8.5,extra:0});if(a.agua)parrafo('Calidad del agua: '+a.agua,{sz:8.5,extra:0});parrafo('Fuente: '+a.f,{sz:7.5,color:GRIS})}
+        if(dura)parrafo('El punto del sondeo está sobre roca dura: el acuífero de arriba es el de los valles cercanos y sirve como referencia; en el punto el agua está en la roca alterada y en las fracturas.',{sz:8,color:GRIS})}
+      else if(dura)parrafo('El punto está sobre roca dura: las provincias hidrogeológicas del departamento son de sedimentos y no aplican aquí. El agua está en la roca alterada y en las fracturas (ver la hidrogeología del sitio).',{sz:8.5})
+      else if(D.prov.length){subt(hs?'Contexto regional (provincias hidrogeológicas del departamento)':'Contexto hidrogeológico oficial');for(const k of D.prov){const pr=PROV[k];if(!pr)continue;parrafo(`Provincia ${pr.n} (${k})`,{sz:9,bold:true,extra:0});parrafo('Acuíferos: '+pr.acu,{sz:8.5,extra:0});parrafo('Calidad del agua: '+pr.agua,{sz:8.5,extra:pr.rho?0:4});if(pr.rho)parrafo('Resistividades reportadas: '+pr.rho,{sz:8.5})}
         parrafo(`Fuente: ${FUENTE_ENA} Se listan las provincias que tocan el departamento; la que corresponde al sitio se confirma en el Mapa Geológico de Colombia del SGC.`,{sz:7.5,color:GRIS})}
       else parrafo('El Estudio Nacional del Agua 2014 (extracto usado) no trae fichas de acuíferos para este departamento.',{sz:8.5,color:GRIS})}
     else parrafo('No se indicó el departamento; no se incluye contexto regional.',{sz:8.5,color:GRIS});
     if(ar){subt('Agua de la zona (ley de Archie)');parrafo(`Conductividad del agua medida: ${fmtg(num(s.ec))} µS/cm, que equivale a una resistividad del agua de ${fmt(ar.rw,1)} Ohm·m. Una arena o grava limpia saturada con esa agua (porosidad 25–35 %) tendría entre ${fmt(ar.min,0)} y ${fmt(ar.max,0)} Ohm·m (Archie 1942, fórmula de Humble: rho = 0,62·porosidad^-2,15·rho agua). La arcilla baja ese valor; un material seco lo sube.`,{sz:8.5})}
-    subt(`Tabla de materiales usada: ${z.nombre}`);
-    tabla([{t:'Desde (Ohm·m)',w:80},{t:'Hasta (Ohm·m)',w:80},{t:'Material asignado',w:355,al:'left',max:90}],z.rangos.map(g=>[fmt(g.min,g.min<10?1:0),g.max>=1e9?'sin límite':fmt(g.max,g.max<10?1:0),g.etq]),{zebra:true});
-    parrafo('Fuente de la tabla: '+(z.fuente||'no indicada')+(z.fija?' Es una referencia general; para afirmar materiales se debe calibrar con pozos de la zona.':''),{sz:8,color:GRIS})};
+    {const lis=(EST&&EST.sevs&&EST.sevs.length?EST.sevs:[s]).filter(Boolean),vis=new Map();for(const x of lis){const zz=zonaDe(x);if(!vis.has(zz.id))vis.set(zz.id,{z:zz,s:x})}if(!vis.size)vis.set(z.id,{z,s});
+    for(const {z:zz,s:sx} of vis.values()){subt(`Tabla de interpretación usada: ${zz.nombre}`);
+      parrafo('Así se lee cada resistividad en este informe: la misma tabla se usa en la columna de capas, en las conclusiones y en la recomendación.',{sz:8.5});
+      const graf=zz.id==='f_dura'&&esquistoSitio(sx);
+      tabla([{t:'Desde\n(Ohm·m)',w:55},{t:'Hasta\n(Ohm·m)',w:55},{t:'Material probable',w:265,al:'left'},{t:'Qué significa para el pozo',w:140,al:'left'}],zz.rangos.map(g=>[fmt(g.min,g.min<10?1:0),g.max>=1e9?'sin límite':fmt(g.max,g.max<10?1:0),graf&&g.cl==='salobre'?ETQ_GRAFITO:g.etq,SIGNIF[g.cl]||'—']),{zebra:true,wrap:true});
+      parrafo('Fuente de la tabla: '+(zz.fuente||'no indicada')+(zz.fab?' Es una tabla de fábrica tomada de estudios de la región'+(zz.auto?', escogida sola según la geología del sitio':'')+'; para afirmar materiales se debe calibrar con pozos de la zona.':zz.fija?' Es una referencia general; para afirmar materiales se debe calibrar con pozos de la zona.':' Tabla propia del usuario, calibrada con pozos o con el agua de la zona.')+' Los rangos de distintos materiales se cruzan: un mismo valor puede ser dos materiales (EPA, según Keller y Frischknecht 1966).',{sz:8,color:GRIS});
+      if(graf)parrafo('El sitio está en esquistos: las capas de menos de 5 Ohm·m pueden ser esquisto con grafito y no agua salada (ver el aviso en las conclusiones).',{sz:8,color:GRIS})}}};
   /* ---------- método ---------- */
   const metodo=titulo=>{if(titulo)seccion(titulo);
   for(const t of [
@@ -2442,7 +2656,9 @@ async function informePDF(s,prog=()=>{},opt={}){
       if(!v)continue;P.text(40,yy,k,9,{color:GRIS});const ls=envolver(v,10,360);ls.forEach((l,i)=>P.text(190,yy+i*13,l,10,{bold:i===0&&k==='Cliente'}));yy+=13*ls.length+5}
     /* capítulos */
     nueva();
+    {const RC=resumenCliente(EST.sevs);if(RC){seccion('Resumen para el cliente');for(const l of RC)typeof l==='string'?parrafo(l,{sz:10,vineta:true,extra:5}):parrafo(l.b,{sz:10,bold:true,extra:6});parrafo('Resumen hecho con el cálculo de la app. El detalle técnico está en las conclusiones y las recomendaciones.',{sz:7.5,color:GRIS})}}
     seccion('Introducción y objetivo');for(const l of lineas(EST.intro))parrafo(l,{sz:9.5,extra:5});
+    subt('¿Qué es un sondeo eléctrico vertical?');parrafo(SEV_QUE,{sz:9,extra:5});
     seccion('Localización');
     const conXY=EST.sevs.filter(xyOK);
     parrafo(`El estudio se hizo en ${EST.titulo}${EST.sitio?', '+EST.sitio:''}. La tabla muestra los sondeos${conXY.length?', con las coordenadas del centro (estaca entre M y N) tomadas con el GPS del celular':''}.`,{sz:9.5,extra:6});
@@ -2476,10 +2692,12 @@ async function informePDF(s,prog=()=>{},opt={}){
       else for(let k=0;k<conM.length;k+=2)columnas(conM.slice(k,k+2).map(x=>({m:x.modelo,t:x.nombre})))}
     seccion('Conclusiones');for(const l of lineas(EST.concl))parrafo(l,{sz:9.5,vineta:true,extra:5});
     if(EST.sevs.length>1){const VS=valoracionSevs(EST.sevs);if(VS.length>1){subt('Comparación entre los sondeos');
-      tabla([{t:'Sondeo',w:125,al:'left',max:26},{t:'Capas',w:40},{t:'Zona con agua (m)',w:95},{t:'Espesor (m)',w:60},{t:'Error (%)',w:55},{t:'Medidas',w:50},{t:'Valoración',w:90,al:'left',max:20}],
-        VS.map(({c,v})=>[c.s.nombre,String(c.L.length),c.P?m1(c.P.top)+' – '+(isFinite(c.P.botReal)&&c.P.botReal<=c.abmax*2/3?m1(c.P.botReal):'más de '+fmt(c.zmax,0)):'—',c.P?fmt(c.P.esp,0):'—',fmt(c.rms,1),String(c.n),v]),{zebra:true});
+      tabla([{t:'Sondeo',w:125,al:'left',max:26},{t:'Capas',w:40},{t:'Zona favorable (m)',w:95},{t:'Espesor (m)',w:60},{t:'Error (%)',w:55},{t:'Medidas',w:50},{t:'Valoración',w:90,al:'left',max:20}],
+        VS.map(({c,v})=>[c.s.nombre,String(c.L.length),c.P?m1(c.P.top)+' – '+(isFinite(c.P.botReal)&&c.P.botReal<=c.zmax?m1(c.P.botReal):c.P.botVec?m1(c.P.botVec)+' (vecino)':'más de '+fmt(c.zmax,0)):'—',c.P?fmt(c.P.botVec?c.P.espVec:c.P.esp,0):'—',fmt(c.rms,1),String(c.n),v]),{zebra:true});
       parrafo('La valoración compara el espesor de la capa favorable para agua y el ajuste del modelo. Es una guía; solo la perforación confirma lo que hay.',{sz:7.5,color:GRIS})}}
     seccion('Recomendaciones');for(const l of lineas(EST.recom))parrafo(l,{sz:9.5,vineta:true,extra:5});
+    {let hayB=true;try{hayB=!!sugerencias(EST.sevs,{}).res.b}catch(e){}const gS=EST.sevs.map(x=>x.geoSGC).find(Boolean),hS=gS?hidroSitio(gS):null,du=!!(hS&&(hS.k==='cristalina'||hS.k==='volcanica'));
+     if(hayB){seccion('Registro eléctrico: por qué se recomienda');for(const [ti,tx] of REG_SECCION(du)){parrafo(ti,{sz:9.5,bold:true,extra:0});parrafo(tx,{sz:9.5,extra:5})}}}
     const campo=F.filter(f=>f.cat!=='sat'&&f.cat!=='geo');
     if(campo.length){prog('Registro fotográfico…');seccion('Registro fotográfico');
       const verticales=[],horiz=[];for(const f of campo)(f.im.h>f.im.w*1.05?verticales:horiz).push(f);
@@ -2488,7 +2706,7 @@ async function informePDF(s,prog=()=>{},opt={}){
           y=y0+hh+5;const yb=y;parrafo(`Foto ${++nfo}. ${f.desc||(FOTOS_SUG.find(c=>c.k===f.cat)||{}).t||''}`,{sz:8,color:GRIS,x:40+j*265,ancho:250});ymax=Math.max(ymax,y);y=yb});y=ymax+8}
       for(const f of horiz)imagen(f,515,300,'Foto')}
     seccion('Alcance y limitaciones');
-    for(const t of ['El SEV supone capas horizontales y homogéneas debajo del centro del sondeo. Cambios laterales, la topografía, cercas, tuberías o líneas eléctricas pueden alterar las lecturas.',
+    for(const t of [RESPONSABILIDAD,'El SEV supone capas horizontales y homogéneas debajo del centro del sondeo. Cambios laterales, la topografía, cercas, tuberías o líneas eléctricas pueden alterar las lecturas.',
       'La profundidad confiable es aproximadamente la mitad de la mayor apertura AB/2; por debajo de ella no se deben sacar conclusiones.',
       'La relación entre resistividad y material es orientativa. El caudal y la calidad del agua solo se conocen con la perforación, la prueba de bombeo y el análisis del agua.',
       'Este informe orienta la decisión de perforar; no garantiza el hallazgo de agua ni un caudal determinado.'])parrafo(t,{sz:8.5,vineta:true,extra:3});
@@ -2545,7 +2763,7 @@ async function informePDF(s,prog=()=>{},opt={}){
     parrafo(`De ${q.n} medidas con dato de calidad: ${q.c[0]} buenas (error hasta 3 %), ${q.c[1]} aceptables (hasta 5 %) y ${q.c[2]} dudosas (más de 5 %). El error lo calcula el equipo al promediar varios ciclos de pulsos; si no lo trae, se estima con la diferencia entre las dos polaridades. Las medidas dudosas pesaron menos al calcular las capas.`,{sz:8.5,color:GRIS});
     const du=s.filas.filter(f=>!f.off&&nivelCal(s,f)===2);if(du.length)parrafo('Medidas dudosas (AB/2 en m): '+du.map(f=>fmtg(f.ab)+' (±'+fmt(errMed(s,f).v,1)+' %)').join(', ')+'.',{sz:8.5,vineta:true})}}
   if(M){seccion('Interpretación preliminar');const z=espesores(M);
-    M.rho.forEach((r,i)=>parrafo(`Capa ${i+1} (${i<z.length?`de ${fmt(i?z[i-1]:0,2)} a ${fmt(z[i],2)} m`:`desde ${fmt(z[i-1],2)} m hacia abajo`}): ${fmt(r,1)} Ohm·m. Posible ${materialDe(s,r).toLowerCase()}.`,{vineta:true,extra:1}));
+    M.rho.forEach((r,i)=>parrafo(`Capa ${i+1} (${i<z.length?`de ${fmt(i?z[i-1]:0,2)} a ${fmt(z[i],2)} m`:`desde ${fmt(z[i-1],2)} m hacia abajo`}): ${fmt(r,1)} Ohm·m. Posible ${materialDe(s,r,i?z[i-1]:0,i<z.length?z[i]:Infinity).toLowerCase()}.`,{vineta:true,extra:1}));
     if(M.rho.length>2){const N=M.rho.length,Sx=M.h.map((h,i)=>({i,S:h/M.rho[i],T:h*M.rho[i]})),c=Sx.reduce((a,b)=>b.S>a.S?b:a),r=Sx.reduce((a,b)=>b.T>a.T?b:a);
       parrafo(`La capa ${c.i+1} es la que más conduce la corriente (conductancia S = ${fmt(c.S,3)} S) y la capa ${r.i+1} la más resistiva (resistencia transversal T = ${fmt(r.T,0)} Ohm·m²). Estos dos valores son los que el sondeo determina con más seguridad (ver equivalencia).`,{extra:2})}
     parrafo('La relación entre resistividad y material es orientativa: una misma resistividad puede corresponder a materiales distintos según su humedad y la salinidad del agua. Debe confirmarse con un pozo, una excavación o la geología conocida de la zona.',{sz:8,color:GRIS})}
@@ -2555,7 +2773,7 @@ async function informePDF(s,prog=()=>{},opt={}){
   if(M&&d.length){seccion(`Modelo de capas de la app (RMS ${fmt(eM,2)} %)`);
     const z=espesores(M),N=M.rho.length;
     tabla([{t:'N',w:22,al:'center'},{t:'rho\n(Ohm·m)',w:58},{t:'h\n(m)',w:46},{t:'d\n(m)',w:46},{t:'Alt\n(m)',w:50},{t:'S = h/rho\n(S)',w:56},{t:'T = h·rho\n(Ohm·m²)',w:62},{t:'Fijo',w:30,al:'center'},{t:'Posible material',w:145,al:'left',max:34}],
-      M.rho.map((r,i)=>[i+1,fmt(r,1),i<N-1?fmt(M.h[i],2):'',i<N-1?fmt(z[i],2):'',i<N-1?altTxt(s,z[i]):'',i<N-1?fmt(M.h[i]/r,3):'',i<N-1?fmt(M.h[i]*r,1):'',[M.fixR[i]?'rho':'',M.fixH[i]?'h':''].filter(Boolean).join('+'),materialDe(s,r)]),{zebra:true});
+      M.rho.map((r,i)=>[i+1,fmt(r,1),i<N-1?fmt(M.h[i],2):'',i<N-1?fmt(z[i],2):'',i<N-1?altTxt(s,z[i]):'',i<N-1?fmt(M.h[i]/r,3):'',i<N-1?fmt(M.h[i]*r,1):'',[(M.fixR||[])[i]?'rho':'',(M.fixH||[])[i]?'h':''].filter(Boolean).join('+'),materialDe(s,r,i?z[i-1]:0,i<N-1?z[i]:Infinity)]),{zebra:true});
     parrafo('h: espesor. d: profundidad de la base de la capa. Alt: altitud del sondeo menos d (si no se indicó altitud, es la profundidad en negativo, como en IPI2Win). La última capa no tiene base (semiespacio).',{sz:8,color:GRIS});
     const Z=zarrouk(M);subt('Parámetros de Dar Zarrouk (capas sobre el semiespacio)');
     tabla([{t:'Espesor total H',w:100},{t:'Conductancia S',w:100},{t:'Resist. transversal T',w:110},{t:'rho longitudinal',w:100},{t:'rho transversal',w:105}],
@@ -2577,7 +2795,7 @@ async function informePDF(s,prog=()=>{},opt={}){
     parrafo(`RMS reportado por IPI2Win: ${I.rms!=null?fmt(I.rms,2)+' %':'no anotado'}. RMS de ese mismo modelo calculado por esta app con los datos actuales: ${eI!=null?fmt(eI,2)+' %':'—'}.`,{sz:9});
     if(I.rms!=null&&eI!=null&&Math.abs(I.rms-eI)>0.5)parrafo('Los dos RMS difieren porque, cuando hay empalmes, IPI2Win calcula el error sobre la curva empalmada (la que se arma con la opción MN Av/1/2… al cargar los datos), mientras esta app lo calcula sobre todas las lecturas originales. También influye si en IPI2Win se corrigieron puntos a mano.',{sz:8,color:GRIS});
     tabla([{t:'N',w:22,al:'center'},{t:'rho\n(Ohm·m)',w:62},{t:'h\n(m)',w:52},{t:'d\n(m)',w:52},{t:'Alt\n(m)',w:56},{t:'S = h/rho\n(S)',w:60},{t:'T = h·rho\n(Ohm·m²)',w:66},{t:'Posible material',w:145,al:'left',max:34}],
-      I.rho.map((r,i)=>[i+1,fmt(r,1),i<N-1?fmt(I.h[i],2):'',i<N-1?fmt(z[i],2):'',i<N-1?altTxt(s,z[i]):'',i<N-1?fmt(I.h[i]/r,3):'',i<N-1?fmt(I.h[i]*r,1):'',materialDe(s,r)]),{zebra:true});
+      I.rho.map((r,i)=>[i+1,fmt(r,1),i<N-1?fmt(I.h[i],2):'',i<N-1?fmt(z[i],2):'',i<N-1?altTxt(s,z[i]):'',i<N-1?fmt(I.h[i]/r,3):'',i<N-1?fmt(I.h[i]*r,1):'',materialDe(s,r,i?z[i-1]:0,i<N-1?z[i]:Infinity)]),{zebra:true});
     if(M){subt('Comparación app / IPI2Win');const zm=espesores(M),n=Math.max(M.rho.length,N);
       tabla([{t:'N',w:22,al:'center'},{t:'rho app',w:62},{t:'rho IPI2Win',w:66},{t:'Dif. rho',w:52},{t:'h app',w:52},{t:'h IPI2Win',w:58},{t:'d app',w:52},{t:'d IPI2Win',w:58},{t:'Dif. d',w:52}],
         Array.from({length:n},(_,i)=>{const ra=M.rho[i],ri=I.rho[i],da=zm[i],di=z[i];const dif=(a,b)=>a>0&&b>0?fmt((a-b)/b*100,0)+' %':'';
@@ -2707,10 +2925,46 @@ const ZONA_GENERAL={id:'general',nombre:'General (sin calibrar)',fuente:'Rangos 
   rangos:[{min:0,max:1,etq:'Muy conductor: agua salada o salobre, arcilla salina'},{min:1,max:10,etq:'Conductor: arcillas, o sedimentos con agua salobre'},
     {min:10,max:100,etq:'Intermedio: sedimentos con agua dulce, arcillas arenosas'},{min:100,max:1000,etq:'Resistivo: arenas y gravas secas o con agua muy dulce, roca sedimentaria'},
     {min:1000,max:1e9,etq:'Muy resistivo: roca ígnea o metamórfica, o material seco'}]};
+
+/* v24b: tablas de fábrica (de estudios de la región). La app escoge sola la que corresponde según la geología del SGC y el departamento. */
+const ZONAS_FAB=[
+ {id:'f_dura',fab:true,fija:true,nombre:'Roca dura: granito, gneis, esquisto (de fábrica)',fuente:'Lachassagne, Dewandel y Wyns (2021), Hydrogeology Journal 29; Akanbi (2018), Applied Water Science 8:89; SEV de Berlín (INGEOMINAS); suelos residuales del Oriente antioqueño (Arias, Echeverri y Hoyos, 2012, Boletín de Ciencias de la Tierra 31). Base de conocimiento de SEV Campo, sección 4.1.',
+  rangos:[{min:0,max:5,etq:'Muy conductor: arcilla salina o agua salada (raro en roca dura, salvo cerca del mar)',cl:'salobre'},
+   {min:5,max:15,etq:'Saprolito arcilloso (roca podrida con arcilla): guarda agua pero la suelta poco',cl:'conductor'},
+   {min:15,max:150,etq:'Roca alterada (saprolito arenoso) o capa fisurada, con agua',cl:'favorable'},
+   {min:150,max:600,etq:'Capa fisurada o roca fracturada, posible agua',cl:'favorable'},
+   {min:600,max:1800,etq:'Roca poco fracturada: poca agua',cl:'resistivo'},
+   {min:1800,max:1e9,etq:'Roca sana, casi sin agua',cl:'roca'}]},
+ {id:'f_caribe',fab:true,fija:true,nombre:'Sedimentos del Caribe colombiano (de fábrica)',fuente:'Atlas de Aguas Subterráneas de Colombia (INGEOMINAS), plancha 5-04; Huguett (1988), Boletín Geológico 29(1), INGEOMINAS; gravas de la Zona Bananera. Base de conocimiento de SEV Campo, secciones 3.2 a 3.4.',
+  rangos:[{min:0,max:3,etq:'Agua salada o arcilla muy salina',cl:'salobre'},
+   {min:3,max:5,etq:'Arcilla, o arena con agua salobre',cl:'salobre'},
+   {min:5,max:10,etq:'Limos y arcillas, o arena con agua salobre',cl:'conductor'},
+   {min:10,max:40,etq:'Arenas con agua (poco dulce cerca de 10 Ω·m)',cl:'favorable'},
+   {min:40,max:100,etq:'Gravas y arenas gruesas con agua dulce',cl:'favorable'},
+   {min:100,max:200,etq:'Gravas gruesas con agua dulce, o material seco',cl:'favorable'},
+   {min:200,max:800,etq:'Material seco o compacto',cl:'resistivo'},
+   {min:800,max:1e9,etq:'Roca o material muy compacto o seco',cl:'roca'}]},
+ {id:'f_guajira',fab:true,fija:true,nombre:'La Guajira (de fábrica)',fuente:'Huguett (1988), resistividad calibrada con los cloruros del agua de los pozos; Ramos y Ramos (2017), 60 SEV de la Media Guajira. Base de conocimiento de SEV Campo, sección 3.2.',
+  rangos:[{min:0,max:5,etq:'Agua salada (más de 1.000 ppm de cloruro) o arcilla salina',cl:'salobre'},
+   {min:5,max:10,etq:'Agua salobre (600 a 1.000 ppm de cloruro) o arcilla',cl:'conductor'},
+   {min:10,max:30,etq:'Arena o arcilla con agua dulce (menos de 600 ppm de cloruro)',cl:'favorable'},
+   {min:30,max:100,etq:'Sedimento compacto o seco, o roca: poca agua',cl:'resistivo'},
+   {min:100,max:800,etq:'Material seco o roca',cl:'resistivo'},
+   {min:800,max:1e9,etq:'Roca maciza',cl:'roca'}]}];
+function zonaAuto(s){const c=typeof ctxLectura==='function'?ctxLectura(s):{t:'general'};let z=ZONA_GENERAL;
+  if(c.t==='dura')z=ZONAS_FAB[0];else if(c.t==='caribe')z=/guajira/.test(sinTilde(s&&s.depto))?ZONAS_FAB[2]:ZONAS_FAB[1];
+  return Object.assign({},z,{auto:true})}
+const rangoDe=(z,r)=>z.rangos.find(g=>r>=g.min&&r<g.max)||null;
 S.zonas=Array.isArray(S.zonas)?S.zonas:[];
-const zonas=()=>[ZONA_GENERAL,...S.zonas];
-const zonaDe=s=>zonas().find(z=>z.id===(s&&s.zonaId))||ZONA_GENERAL;
-function materialDe(s,r){const z=zonaDe(s);for(const g of z.rangos)if(r>=g.min&&r<g.max)return g.etq;return 'Fuera de los rangos de la tabla'}
+if(!S.migr24b){for(const x of (S.sondeos||[]))if(!x.zonaId||x.zonaId==='general')x.zonaId='auto';S.migr24b=1}
+const zonas=()=>[ZONA_GENERAL,...ZONAS_FAB,...S.zonas];
+const zonaDe=s=>{const id=s&&s.zonaId;if(id&&id!=='auto'){const z=zonas().find(z=>z.id===id);if(z)return z}return zonaAuto(s)};
+/** nombre del material según la tabla; con la profundidad de la capa (tablas de fábrica) las capas de la superficie se nombran como tales */
+function materialDe(s,r,top,bot){const z=zonaDe(s),g=z.rangos.find(g=>r>=g.min&&r<g.max);if(!g)return 'Fuera de los rangos de la tabla';
+  if(z.id==='f_dura'&&g.cl==='salobre'&&esquistoSitio(s))return ETQ_GRAFITO;
+  if(z.fab&&top!=null&&g.cl!=='salobre'&&g.cl!=='conductor'){if(bot==null)bot=Infinity;if(top<0.5&&bot<=3)return 'Suelo o cobertura';
+    if(bot<=4.5||(top<0.5&&r>100))return r>100?'Material superficial seco (suelo, arena o roca alterada sin agua)':'Material superficial, puede estar húmedo'}
+  return g.etq}
 function distKm(a,b,c,d){const R=6371,r=Math.PI/180,x=Math.sin((c-a)*r/2)**2+Math.cos(a*r)*Math.cos(c*r)*Math.sin((d-b)*r/2)**2;return 2*R*Math.asin(Math.sqrt(x))}
 function zonaCercana(s){if(!s.depto)return null;const z=S.zonas.find(z=>z.depto===s.depto&&z.id!==(s.zonaId||'general'));return z?{z}:null}
 /** Ley de Archie con la fórmula de Humble (arenas no consolidadas): F = 0,62·φ^-2,15; ρ = F·ρagua. */
@@ -2956,11 +3210,50 @@ document.addEventListener('click',e=>{const t=e.target.closest('[data-a]');if(!t
 
 /* ---------- conclusiones: el sondeo cruzado con la geología del sitio ---------- */
 /** clase de roca del sitio y textos de apoyo (null si no hay ningún dato de geología) */
+/* v25: acuíferos locales por municipio (base de conocimiento, secciones 3.2, 3.4 y 8.2). Reemplazan las fichas del departamento cuando hay dato local. */
+const ACU_LOCAL=[
+ {id:'smarta',dep:['magdalena'],mun:['santa marta'],n:'Acuífero de Santa Marta (subacuíferos Manzanares y Gaira)',
+  t:'Aluviones sobre roca metamórfica e ígnea de la Sierra Nevada, unos 48 km². Profundidad media del acuífero 32 m; más de 80 m en Gaira y más de 114 m al oeste de la ciudad. Más de 100 pozos, de unos 11 a 70 m. En Curinca, 12 pozos de 32 a 70 m con el nivel del agua entre 21,5 y 29,2 m. Fuera de los valles, en las lomas, el subsuelo es roca de la Sierra: allí el agua está solo en la roca alterada y en las fracturas.',
+  rho:'Mamatoco (tomografía): acuífero de 67 a 155 Ω·m; menos de 26 Ω·m, arcillas y limos; más de 1.000 Ω·m, roca poco fracturada o seca.',
+  agua:'Curinca: conductividad de 457 a 770 µS/cm, dentro de la norma colombiana.',
+  f:'Matos y Herrera (2018), red de monitoreo de Santa Marta, con datos de METROAGUA 2013; inventario de pozos de CORCEL (Curinca); Riveros, UIS (Mamatoco).'},
+ {id:'bananera',dep:['magdalena'],mun:['zona bananera','cienaga','aracataca','fundacion','el reten','pueblo viejo'],n:'Acuífero de la Zona Bananera',
+  t:'Aluvial multicapa de 60 a 150 m de espesor, sobre la Formación Fundación o la Zambrano (arcillosa). Pozos de 30 a 100 m, nivel estático de 2 a 5 m y 5 a 20 L/s; más bajo en el piedemonte y más alto en el centro del valle. Los pozos llevan varios tramos de filtro (por ejemplo, uno de 52 m con filtros en 6–12, 18–24, 27–42 y 45–51 m).',
+  rho:'Arenas finas saturadas 14 Ω·m; gravas saturadas 66; gravas gruesas saturadas 179; más de 500, gravas secas o roca de la Sierra fracturada; menos de 15, arcilla.',
+  agua:'Conductividad de 150 a 1.020 µS/cm (media de unos 480); casi toda apta para riego y con poco sodio.',
+  f:'Atlas de Aguas Subterráneas de Colombia, plancha 5-04 (INGEOMINAS 2003); Barrera y Jiménez (1997), Universidad del Magdalena.'},
+ {id:'pivijay',dep:['magdalena'],mun:['pivijay'],n:'Valle inferior del Magdalena (sector de Pivijay)',
+  t:'Pozos vecinos de 20 a 80 m, nivel estático de 4,2 a 5,5 m y nivel de bombeo de 20 a 31 m. Los aljibes de unos 13 m dan agua más dulce. El agua es más dulce arriba (hasta unos 18 a 40 m según el sitio) y más mineralizada abajo: un pozo más hondo da más caudal, pero puede empeorar la calidad.',
+  rho:'Pozo Altos de la Sabana (51 m): resistividad alta hasta 18 m (agua dulce); debajo, 10 a 15 Ω·m (agua salobre o limo arcilloso).',
+  agua:'Sólidos disueltos de 87 a 608 mg/L en los pozos; menos de 200 mg/L en los aljibes.',
+  f:'Informes de pozos de la zona (registro HGA 2025; informe de GEODRILL), base de conocimiento de SEV Campo.'},
+ {id:'magdalena',dep:['magdalena'],mun:['plato','tenerife','pedraza','cerro de san antonio','concordia','el pinon','salamina','remolino','sitio nuevo','zapayan'],n:'Acuífero del Magdalena (de Plato a Sitio Nuevo)',
+  t:'Aluvión del río Magdalena. Pozos de 30 a 110 m, nivel de 3 a 10 m.',
+  rho:'Arenas con agua de buena calidad: 10 a 18 Ω·m; arcillas: 3 a 5; gravas: 145. Más hondo de 100 m, menos de 15 Ω·m suele ser arcillolita.',
+  agua:'Cerca de Salamina el agua puede tener de 1.000 a 2.000 mg/L de sólidos disueltos.',
+  f:'Atlas de Aguas Subterráneas de Colombia, plancha 5-04 (INGEOMINAS 2003); IDEAM (2015), Estudio Nacional del Agua 2014.'},
+ {id:'ariguani',dep:['cesar','magdalena'],mun:['bosconia','el copey','ariguani'],n:'Acuífero del Ariguaní',
+  t:'Arenas y gravas de 84 a más de 150 m de espesor; el relleno de 150 a 200 m puede ser confinado y artesiano.',
+  rho:'Arenas y gravas con agua buena: 10 a 32 Ω·m.',agua:'',
+  f:'Atlas de Aguas Subterráneas de Colombia, plancha 5-04 (INGEOMINAS 2003); IDEAM (2015).'},
+ {id:'cesar',dep:['cesar'],mun:['valledupar','agustin codazzi','codazzi','la paz','san diego','becerril','manaure'],n:'Acuífero del Cesar',
+  t:'Base del acuífero a unos 300 m. Hay artesianismo al sur de Valledupar. Nivel estático casi siempre a 6–8 m.',
+  rho:'Capas saturadas de 10 a 45 Ω·m; gravas y arenas de 63 a 150 Ω·m (sur de Codazzi); limo-arenas de 12 a 30 Ω·m (norte).',
+  agua:'Lo común es 300 a 500 µS/cm, pero hay sectores de 1.800 a 3.000 y extremos de 4.200 µS/cm.',
+  f:'Atlas de Aguas Subterráneas de Colombia, plancha 5-04 (INGEOMINAS 2003); Armenta y Gallardo (2016), revista Ingenio, UFPSO.'},
+ {id:'mguajira',dep:['guajira'],mun:['riohacha','manaure','uribia','maicao','dibulla','albania'],n:'Media Guajira',
+  t:'Sedimentos cuaternarios y terciarios con agua de calidad variable; cerca de la costa, agua salada.',
+  rho:'Tabla calibrada con cloruros: menos de 5 Ω·m, agua salada; 5 a 10, salobre; más de 10, algo dulce a dulce. Riohacha, Dibulla y Albania: 10 a 30 Ω·m con agua dulce. Formación Monguí (Riohacha): desde unos 12 Ω·m, limos o arenas con agua dulce.',
+  agua:'',f:'Huguett (1988), Boletín Geológico 29(1); Ramos y Ramos (2017), U. de La Salle; Gómez Martínez y otros (2025), Tecnura 28(82).'}];
+function acuLocal(s){if(!s)return[];const dep=sinTilde(s.depto),mun=sinTilde(s.municipio);if(!dep||!mun)return[];
+  return ACU_LOCAL.filter(a=>a.dep.some(d=>dep.includes(d))&&a.mun.some(m=>mun===m||mun.startsWith(m+' ')||mun.includes(m)))}
+function cardAcuLocal(s){const L=acuLocal(s);return L.map(a=>`<div class="card" style="background:var(--bg);padding:12px;display:flex;flex-direction:column;gap:6px">
+  <b>Acuífero de la zona: ${esc(a.n)}</b><div class="small">${esc(a.t)}</div>${a.rho?`<div class="small"><b>Resistividades:</b> ${esc(a.rho)}</div>`:''}${a.agua?`<div class="small"><b>Calidad del agua:</b> ${esc(a.agua)}</div>`:''}<div class="small muted">Fuente: ${esc(a.f)}</div></div>`).join('')}
 function geoContexto(sevs){const conG=sevs.filter(x=>x.geoSGC&&(x.geoSGC.sym||x.geoSGC.desc));const g=conG.length?conG[0].geoSGC:null;
   const h=g?hidroSitio(g):null,s0=sevs[0]||{},dep=s0.depto||'',D=DEPTOS[dep],provs=D?D.prov.map(c=>PROV[c]&&Object.assign({c},PROV[c])).filter(Boolean):[];
   const zr=tieneXY(s0)?geoBuscar(+s0.lat,+s0.lon):null,gd=GEO_DEPTOS[dep];
-  const distintos=new Set(conG.map(x=>x.geoSGC.sym||x.geoSGC.desc)).size>1;
-  if(!g&&!provs.length&&!zr&&!gd)return null;return{g,h,dep,D,provs,zr,gd,distintos}}
+  const distintos=new Set(conG.map(x=>x.geoSGC.sym||x.geoSGC.desc)).size>1,loc=acuLocal(sevs.find(x=>x.municipio)||s0);
+  if(!g&&!provs.length&&!zr&&!gd&&!loc.length)return null;return{g,h,dep,D,provs,zr,gd,distintos,loc}}
 /** cómo se lee cada clase de capa según la roca del sitio */
 function descGeo(cl,h){const k=h&&h.k;
   if(k==='cristalina'){if(cl==='favorable')return'roca meteorizada o fracturada, posiblemente con agua';if(cl==='resistivo')return'roca poco alterada o con pocas fracturas';if(cl==='roca')return'roca sana (granito, gneis o esquisto), sin agua'}
@@ -2979,11 +3272,13 @@ const GEO_LEE={
  cristalina:{espera:'roca sana muy resistiva, con agua solo en la capa meteorizada de encima y en fracturas',si:'La capa de resistividad intermedia se interpreta como roca meteorizada o fracturada: allí está el agua en este tipo de roca, con caudales bajos a moderados.',no:'El sondeo concuerda con roca cristalina sana: casi no hay agua.'},
  volcanica:{espera:'lavas y tobas con agua en las partes fracturadas o porosas; resultado muy variable',si:'La capa favorable concuerda con lava fracturada o toba permeable con agua. En rocas volcánicas el caudal cambia mucho de un punto a otro.',no:'El sondeo no muestra zonas fracturadas con agua; en rocas volcánicas eso puede cambiar a pocos metros.'},
  costero:{espera:'arenas con agua dulce encima y agua salobre o arcilla marina más abajo',si:'Hay una capa favorable, pero en zona costera el agua dulce suele ser una capa delgada encima de agua salobre.',no:'El sondeo no muestra agua dulce clara; en zona costera las capas muy conductoras suelen ser agua salobre.'}};
-function conclGeo(K,C,b){const out=[];if(!K)return out;const{g,h,provs,zr,gd}=K;
+function conclGeo(K,C,b){const out=[];if(!K)return out;const{g,h,provs,zr,gd}=K,loc=K.loc||[];
   let t='Contexto geológico del sitio: ';
   if(g){t+=`según el Servicio Geológico Colombiano (Mapa Geológico de Colombia 2015)${g.fuente==='zona'?', tomado de la zona guardada en el equipo,':''} en el punto aflora${g.sym?' la unidad '+g.sym:''}${g.desc?' ('+g.desc.replace(/\.$/,'')+')':''}${g.edad?', de edad '+g.edad:''}.`;if(h)t+=` Por su tipo de roca corresponde a ${h.n.toLowerCase()}, con potencial para agua ${h.niv.toLowerCase()}: ${h.tipo.charAt(0).toLowerCase()+h.tipo.slice(1).replace(/\.$/,'')}.`}
   else if(zr)t+=`${zr.n}: ${zr.geo}`;else if(gd)t+=gd.geo;
-  if(provs.length)t+=` Provincia hidrogeológica ${provs.map(p=>p.n+' ('+p.c+')').join(' y ')}.`;
+  const dura0=h&&(h.k==='cristalina'||h.k==='volcanica');
+  if(loc.length)t+=` Acuífero de referencia de la zona: ${loc.map(a=>a.n).join(' y ')}${dura0?' (en los valles cercanos; el punto del sondeo está sobre roca dura, donde el agua está en la roca alterada y en las fracturas)':''}.`;
+  else if(provs.length)t+=dura0?` El punto está sobre roca dura, fuera de las provincias hidrogeológicas de sedimentos que tiene el departamento (${provs.map(p=>p.n).join(' y ')}): esas fichas sirven solo como referencia regional.`:` Provincia hidrogeológica ${provs.map(p=>p.n+' ('+p.c+')').join(' y ')}.`;
   out.push(t);if(K.distintos)out.push('Los sondeos no caen todos sobre la misma unidad del mapa geológico: compara cada uno con la roca de su propio punto.');
   if(h&&GEO_LEE[h.k]){const L=GEO_LEE[h.k],hay=C.some(c=>c.P);
     let c2=`Comparación del sondeo con la geología: en este tipo de roca se espera encontrar ${L.espera}. `+(hay?L.si:L.no);
@@ -2994,7 +3289,7 @@ function conclGeo(K,C,b){const out=[];if(!K)return out;const{g,h,provs,zr,gd}=K;
   const pv=provs.length===1?provs[0]:null;if(pv&&pv.agua)out.push(`Calidad del agua esperada en la región (IDEAM, Estudio Nacional del Agua): ${pv.agua}`);
   return out}
 function recomGeo(K,b){const r=[];const k=K&&K.h&&K.h.k;if(!k)return r;
-  if(k==='cristalina')r.push('Por ser roca cristalina, el pozo debe atravesar toda la capa meteorizada y entrar unos metros en la zona fracturada; se perfora con rotopercusión (martillo). Espera caudales bajos a moderados y ranura la tubería solo frente a las zonas fracturadas con agua.');
+  if(k==='cristalina')r.push(`Por ser roca cristalina (granito, gneis o esquisto): el agua está en la roca alterada (saprolito) y sobre todo en la capa fisurada que hay justo debajo, que suele medir unas dos veces el espesor del saprolito. Un pozo que solo atraviesa saprolito da poco o nada; los que más rinden por metro perforado son los que apenas entran en la capa fisurada, y seguir más hondo rinde cada vez menos. ${metPerf()==='aire'?'Con martillo y aire, anotar a qué profundidad sale cada fractura con agua y medir el caudal del soplado; si al bajar ya no aparecen fracturas nuevas, parar.':'Con rotación y lodo, anotar las pérdidas de lodo y los cambios de rata, que marcan las fracturas; si al bajar ya no aparecen zonas fracturadas y sale roca sana, parar.'} Espera caudales bajos a moderados y cuenta con que el primer pozo puede salir seco: en zona nueva conviene prever 2 o 3 puntos. En roca dura el SEV puede engañar por los cambios hacia los lados; si hay dudas, una tomografía ayuda (Lachassagne y otros, 2021).`);
   if(k==='volcanica')r.push('En roca volcánica el agua va por fracturas y capas porosas que cambian mucho de un punto a otro: si hay dudas, haz otro SEV a unos metros y perfora donde la capa favorable sea más gruesa. Anota a qué profundidad aparecen las fracturas con agua al perforar.');
   if(k==='carbonatada')r.push('En calizas el agua corre por fracturas y cavidades: al perforar pueden presentarse pérdidas de lodo o caídas de la broca, que indican zonas con agua. El agua será dura (mucho calcio) y muy vulnerable a contaminación: protege bien la boca del pozo.');
   if(k==='costero')r.push('Por estar en zona costera, no profundizar el pozo hasta las capas muy conductoras, bombear con caudal moderado (para no jalar agua salada) y medir la conductividad del agua mientras se perfora y en la prueba de bombeo.');
@@ -3007,11 +3302,11 @@ function tSitio(s){autoAlMostrar(s);return cardCoords(s)+(typeof tGeo==='functio
 function tSitio0(s){
   const dep=s.depto||'',D=DEPTOS[dep],zc=zonaCercana(s),z=zonaDe(s),mus=dep?munsDe(dep):[];
   const ar=num(s.ec)>0?archie(num(s.ec)):null;
-  const provs=D?D.prov.map(c=>PROV[c]&&`<div class="card" style="background:var(--bg);padding:12px;display:flex;flex-direction:column;gap:6px">
+  const provs=cardAcuLocal(s)+(D?D.prov.map(c=>PROV[c]&&`<div class="card" style="background:var(--bg);padding:12px;display:flex;flex-direction:column;gap:6px">
       <b>Provincia hidrogeológica ${esc(PROV[c].n)} (${c})</b><div class="small"><b>Acuíferos:</b> ${esc(PROV[c].acu)}</div><div class="small"><b>Calidad del agua:</b> ${esc(PROV[c].agua)}</div>
-      ${PROV[c].rho?`<div class="small"><b>Resistividades reportadas:</b> ${esc(PROV[c].rho)}</div>`:''}</div>`).join(''):'';
+      ${PROV[c].rho?`<div class="small"><b>Resistividades reportadas:</b> ${esc(PROV[c].rho)}</div>`:''}</div>`).join(''):'');
   return `${ayuda(`<ol><li><b>Sitio</b>: el <b>departamento</b> y el <b>municipio</b> se ponen solos con las coordenadas. Si el municipio no es el correcto, elígelo en la lista (o escríbelo si no está): la app ya no lo cambia.</li>
-    <li>Se muestra el <b>contexto hidrogeológico oficial</b> (IDEAM, Estudio Nacional del Agua 2014) y la autoridad ambiental, para orientar la interpretación. Para el detalle, abre el mapa geológico del SGC. Ese contexto es <b>regional</b>: depende del departamento, no del punto.</li>
+    <li>Se muestra el <b>contexto hidrogeológico oficial</b> (IDEAM, Estudio Nacional del Agua 2014) y la autoridad ambiental, para orientar la interpretación. Para el detalle, abre el mapa geológico del SGC. Ese contexto es <b>regional</b>: depende del departamento, no del punto. Si el municipio tiene datos del <b>acuífero de la zona</b> (Santa Marta, Zona Bananera, Pivijay, río Magdalena, Ariguaní, Cesar, Media Guajira), salen primero y son los que usa el informe.</li>
     <li><b>Todo se carga solo</b>: al poner las coordenadas con señal, la app trae el departamento, el municipio, la altitud, la geología del SGC, la imagen satelital del informe y guarda la zona (unos 20 km) para trabajar sin señal. Sin señal pone el departamento y el municipio de la cabecera más cercana, y la geología si la zona ya estaba guardada.</li>
     <li><b>Geología del SGC en este punto</b>: si quieres repetir la consulta, toca <b>Actualizar datos del sitio</b>. La app guarda la roca que reporta el Servicio Geológico en tu punto, su edad y su mapa, y también la altitud si el sondeo no la tenía. Queda guardado: después funciona <b>sin señal</b>. Con eso el informe agrega el bloque <b>Hidrogeología del sitio</b>: qué tipo de roca hay, su potencial para agua, la calidad probable y cómo leer el SEV. Es una estimación general por tipo de roca; no reemplaza un estudio hidrogeológico ni una prueba de bombeo. Si cambias las coordenadas, vuelve a tocar <b>Actualizar datos del sitio</b>.</li>
     <li><b>Agua de la zona</b>: si mides la conductividad del agua de un pozo o aljibe cercano (conductivímetro, µS/cm), la app calcula con la ley de Archie la resistividad esperada de una arena saturada con esa agua.</li>
@@ -3034,7 +3329,7 @@ function tSitio0(s){
   </section>
   <section class="card" style="display:flex;flex-direction:column;gap:10px"><b>Tabla de materiales de este sondeo</b>
     ${zc&&zc.z.id!==z.id?`<div class="note info small">Hay una tabla calibrada para ${esc(s.depto)}: <b>${esc(zc.z.nombre)}</b>. <button class="btn sm" data-a="usarZona" data-id="${zc.z.id}">Usarla</button></div>`:''}
-    <label class="f">Tabla<select data-ubic="zonaId">${zonas().map(x=>`<option value="${x.id}"${x.id===z.id?' selected':''}>${esc(x.nombre)}</option>`).join('')}</select></label>
+    <label class="f">Tabla<select data-ubic="zonaId"><option value="auto"${!s.zonaId||s.zonaId==='auto'?' selected':''}>Automática según la geología${z.auto?': '+esc(z.nombre):''}</option>${zonas().map(x=>`<option value="${x.id}"${s.zonaId===x.id?' selected':''}>${esc(x.nombre)}</option>`).join('')}</select></label>
     <div class="small muted">Fuente: ${esc(z.fuente||'—')}</div>
     <button class="btn" data-a="zonas">Ver y editar tablas de materiales</button></section>`}
 
@@ -3081,11 +3376,11 @@ function accionZonas(a,t){const s=cur();
   if(a==='crearZona'){const z=nuevaZonaDesde(s);S.zonas.push(z);s.zonaId=z.id;saveNow();go({view:'zonas',zonaEd:z.id,desdeSondeo:true});toast('Tabla creada con el agua de la zona. Revísala y anota la fuente.');return}
   if(a==='usarZona'){s.zonaId=t.dataset.id;saveNow();render();toast('Tabla asignada');return}
   const z=S.zonas.find(x=>x.id===V.zonaEd);
-  if(a==='zDuplicar'){const o=zonas().find(x=>x.id===V.zonaEd),c=clone(o);c.id=uid();c.nombre=o.nombre+' (copia)';delete c.fija;if(c.depto===undefined)c.depto='';S.zonas.push(c);saveNow();go({zonaEd:c.id});return}
+  if(a==='zDuplicar'){const o=zonas().find(x=>x.id===V.zonaEd),c=clone(o);c.id=uid();c.nombre=o.nombre.replace(' (de fábrica)','')+' (copia)';delete c.fija;delete c.fab;delete c.auto;if(c.depto===undefined)c.depto='';S.zonas.push(c);saveNow();go({zonaEd:c.id});return}
   if(!z)return;
   if(a==='zrAgregar'){const u=z.rangos[z.rangos.length-1];z.rangos.push({min:u?Math.min(u.max,1e6):0,max:1e9,etq:'Nuevo material'});saveNow();render();return}
   if(a==='zrBorrar'){z.rangos.splice(+t.dataset.k,1);saveNow();render();return}
-  if(a==='zBorrar'){confirmar(`¿Borrar la tabla "${z.nombre}"? Los sondeos que la usan pasarán a la General.`,'Borrar',()=>{S.zonas=S.zonas.filter(x=>x.id!==z.id);for(const x of S.sondeos)if(x.zonaId===z.id)x.zonaId='general';saveNow();go({zonaEd:null})});return}}
+  if(a==='zBorrar'){confirmar(`¿Borrar la tabla "${z.nombre}"? Los sondeos que la usan pasarán a la tabla automática.`,'Borrar',()=>{S.zonas=S.zonas.filter(x=>x.id!==z.id);for(const x of S.sondeos)if(x.zonaId===z.id)x.zonaId='auto';saveNow();go({zonaEd:null})});return}}
 
 /* ---------- utilidades UI ---------- */
 let toastT;function toast(t){let el=$('.toast');if(!el){el=document.createElement('div');el.className='toast';el.setAttribute('role','status');document.body.appendChild(el)}
@@ -3188,7 +3483,7 @@ document.addEventListener('change',e=>{
     s.ipi[t.dataset.ipik==='rho'?'rho':'h'][+t.dataset.ipil]=v;saveNow();render();return}
   if(t.dataset&&t.dataset.ubic){const s=cur(),k=t.dataset.ubic;
     if(k==='municipio'||k==='municipioTxt'){const v=t.value.trim();if(k==='municipio'||v){s.municipio=v;s.muniAuto=null}saveNow();render();return}
-    if(k==='ec'){const v=num(t.value);s.ec=v>0?v:null}else if(k==='depto'){if(s.depto!==t.value){s.municipio='';s.muniAuto=null}s.depto=t.value;s.deptoAuto=false}else s[k]=t.value||(k==='zonaId'?'general':'');
+    if(k==='ec'){const v=num(t.value);s.ec=v>0?v:null}else if(k==='depto'){if(s.depto!==t.value){s.municipio='';s.muniAuto=null}s.depto=t.value;s.deptoAuto=false}else s[k]=t.value||(k==='zonaId'?'auto':'');
     saveNow();render();return}
   if(t.dataset&&t.dataset.zc){const z=S.zonas.find(x=>x.id===V.zonaEd);if(!z)return;const k=t.dataset.zc;
     z[k]=t.value.trim();saveNow();if(k!=='fuente')render();return}

@@ -169,18 +169,22 @@ const SEV = (() => {
      La parte de 2 capas es exacta (imágenes); el resto (T-T2), que decae con la profundidad
      de la 2ª interfaz, se integra con Simpson sobre UNA sola malla de λ para que los errores
      de las dos distancias se cancelen. T(λ) por la recurrencia de Pekeris. */
-  function D(s,a,rho,h){
+  function D(s,a,rho,h){return Dr(s-a,s+a,rho,h)}
+  /* Lo mismo que D, pero entre dos distancias cualesquiera ra y rb al electrodo (sirve para el electrodo B
+     del semi-Schlumberger, que no queda simétrico). Dr(ra,rb) = −Dr(rb,ra) y Dr(r,r) = 0. */
+  function Dr(ra,rb,rho,h){
+    if(ra===rb)return 0;if(ra>rb)return -Dr(rb,ra,rho,h);
     const N=rho.length,r1=rho[0],r2=rho[1],h1=h[0];
-    let out=D2(s-a,s+a,r1,r2,h1);
+    let out=D2(ra,rb,r1,r2,h1);
     if(N===2)return out;
     let zmax=0;for(const x of h)zmax+=x;const z2=h[0]+h[1];
     if(!(zmax>0)||!isFinite(zmax))return NaN;
-    const zeff=Math.min(zmax,2*(s+a)); // capas mucho más profundas que AB no cambian la diferencia M-N
-    const dl=Math.min(2*Math.PI/(s+a)/16,1/(2*zeff)/4);
+    const zeff=Math.min(zmax,2*rb); // capas mucho más profundas que la distancia no cambian la diferencia M-N
+    const dl=Math.min(2*Math.PI/rb/16,1/(2*zeff)/4);
     let n=Math.ceil(CUT/z2/dl);n=Math.min(Math.max(n,64),16000);if(n%2)n++;
     const q=new Float64Array(N-1),e=new Float64Array(N-1);
     for(let i=0;i<N-1;i++){q[i]=Math.exp(-2*h[i]*dl);e[i]=1}
-    let sum=0;const ra=s-a,rb=s+a;
+    let sum=0;
     for(let k=0;k<=n;k++){
       let T=rho[N-1];
       for(let i=N-2;i>=1;i--){const ex=e[i],th=(1-ex)/(1+ex),p=rho[i];T=(T+p*th)/(1+T*th/p)}
@@ -205,7 +209,15 @@ const SEV = (() => {
     for(let n=1;n<200000;n++){const t=2*Math.pow(k,n)*(1/Math.hypot(s-a,2*n*h1)-1/Math.hypot(s+a,2*n*h1));sum+=t;if(Math.abs(t)<1e-14*Math.abs(sum)&&n>5)break}
     return K/Math.PI*r1*sum}
 
-  function forward(data,m){return data.map(d=>rhoa(d.ab,d.mn,m.rho,m.h))}
+  /** ρa teórica con la geometría real del semi-Schlumberger (B a distancia finita).
+      g = {k: K con la geometría real, am, an: distancias de A a M y N, bm, bn: de B a M y N (null si B está en el infinito)}.
+      ΔV = (I/2π)·[ρ1·(1/AM−1/AN−1/BM+1/BN) + Dr(AM,AN) − Dr(BM,BN)], y ρa = K·ΔV/I. */
+  function rhoaG(g,rho,h){
+    if(rho.length===1)return rho[0];
+    if(!(g.an>g.am))return NaN;
+    return rho[0]+g.k/(2*Math.PI)*(Dr(g.am,g.an,rho,h)-(g.bm!=null?Dr(g.bm,g.bn,rho,h):0))}
+
+  function forward(data,m){return data.map(d=>d.g?rhoaG(d.g,m.rho,m.h):rhoa(d.ab,d.mn,m.rho,m.h))}
   /** Error de ajuste como IPI2Win: diferencia relativa RMS en %. */
   function rms(obs,cal){let s=0;for(let i=0;i<obs.length;i++){const e=(cal[i]-obs[i])/obs[i];s+=e*e}return 100*Math.sqrt(s/obs.length)}
 
@@ -300,7 +312,7 @@ const SEV = (() => {
       out[dir<0?'min':'max']=last}
     return{...out,valor:Math.exp(p0[idx]),rms:base.rms,limite:lim}}
 
-  return{rhoa,rhoa2exact,forward,rms,invert,auto,startModel,equivalence,LIM}})();
+  return{rhoa,rhoaG,rhoa2exact,forward,rms,invert,auto,startModel,equivalence,LIM}})();
 if(typeof module!=='undefined')module.exports=SEV;
 
 const KEY='sev-campo-v1',CLIP='sev-campo-modelo-copiado';
@@ -452,7 +464,7 @@ function vEditar(){
   <li><b>Altitud</b> (m s.n.m.) del centro del sondeo. Sirve para la columna Alt de las capas, igual que en IPI2Win (si la dejas vacía, Alt se muestra como profundidad negativa) y para el cálculo con la altura de los electrodos A y B, si el terreno no es plano.</li>
   <li><b>Altitud con las coordenadas</b>: con señal se llena sola al poner las coordenadas. El botón <b>Traer altitud con las coordenadas</b> (aparece si el sondeo ya tiene coordenadas) la vuelve a consultar: con internet, la app consulta un servicio de elevación del terreno y llena la altitud. Sale <b>aproximada</b> (modelo de terreno de unos 30 m) y el campo lo dice. Si mediste la altitud con un buen GPS, escríbela encima. Se envían las coordenadas del sitio al servicio externo (Open-Meteo); si el sitio es confidencial, escríbela a mano.</li>
   <li><b>Posición X</b> es la distancia del sondeo a lo largo de una línea, y <b>Línea</b> su nombre (L1, L2…): con eso se arma el <b>Perfil 2D</b>.</li>
-  <li><b>Arreglo</b>: Schlumberger normal, o <b>semi-Schlumberger</b> cuando no hay espacio: B se deja fijo muy lejos y solo se abre A (en AB/2 anotas la distancia de A al centro). La app calcula K el doble.</li>
+  <li><b>Arreglo</b>: Schlumberger normal, o <b>semi-Schlumberger</b> cuando no hay espacio: B se deja fijo y solo se abre A (en AB/2 anotas la distancia de A al centro). Escoge dónde quedó B (muy lejos, en escuadra, recto atrás u otra dirección) y anota sus distancias: la app calcula el K exacto. Ver el capítulo 11.</li>
   <li>Para eliminar el sondeo usa <b>Borrar este sondeo</b> al final (también desde <b>Editar lista</b> en la pantalla principal).</li></ul>`)}
   <form class="card" id="fEd" style="display:flex;flex-direction:column;gap:12px">
   <label class="f">Nombre<input id="edNombre" value="${esc(s.nombre)}" placeholder="Ej: SEV-2 Finca El Paso"></label>
@@ -467,15 +479,33 @@ function vEditar(){
   <label class="f">Línea del perfil<input id="edLinea" value="${esc(s.linea||'')}" placeholder="Ej: L1 (opcional: para el Perfil 2D)"></label>
   <label class="f">Electrodos de potencial M y N<select id="edElec">${Object.entries(ELEC).map(([k,v])=>`<option value="${k}"${(s.elec||'acero')===k?' selected':''}>${v}</option>`).join('')}</select></label>
   <label class="f">Arreglo de electrodos<select id="edArreglo">${Object.entries(ARREGLOS).map(([k,v])=>`<option value="${k}"${(s.arreglo||'schlum')===k?' selected':''}>${v}</option>`).join('')}</select></label>
-  <label class="f">Distancia del centro al electrodo B (m) · solo semi-Schlumberger<input id="edDistB" inputmode="decimal" value="${fmtg(s.distB)}" placeholder="Al menos 5 a 10 veces el AB/2 más abierto"></label>
+  ${formB(s)}
   <label class="f">Notas<input id="edNotas" value="${esc(s.notas)}" placeholder="Equipo, operador, finca o vereda…"></label>
   <button class="btn primary" type="button" data-a="guardarEd">${V.nuevo?'Crear sondeo':'Guardar'}</button>
   ${V.nuevo?'':'<button class="btn danger" type="button" data-a="borrarSondeo">Borrar este sondeo</button>'}
   </form></main>`}
+/** Campos del electrodo B (solo semi-Schlumberger). Se muestran u ocultan sin recargar la pantalla (ver verB). */
+function formB(s){const p=posB({arreglo:'semi',posB:s.posB}),sem=esSemi(s);
+  return `<div id="bBox" class="card" style="display:${sem?'flex':'none'};flex-direction:column;gap:10px;padding:12px;background:var(--bg2,transparent)">
+  <label class="f">Semi-Schlumberger: ¿dónde quedó el electrodo B?<select id="edPosB">${Object.entries(POSB).map(([k,v])=>`<option value="${k}"${p===k?' selected':''}>${v}</option>`).join('')}</select></label>
+  <label class="f"><span id="lbDistB">Distancia de B al centro O (m), en línea recta</span><input id="edDistB" inputmode="decimal" value="${fmtg(s.distB)}" placeholder="Ej: 150"></label>
+  <div id="bMed" style="display:${p==='medida'?'flex':'none'};flex-direction:column;gap:10px">
+   <label class="f">Distancia de O a la estaca P (m), sobre la línea hacia A<input id="edDistOP" inputmode="decimal" value="${fmtg(s.distOP)}" placeholder="${OP_DEF}"></label>
+   <label class="f">Distancia de B a la estaca P (m), en línea recta<input id="edDistBP" inputmode="decimal" value="${fmtg(s.distBP)}" placeholder="Ej: 160"></label></div>
+  <div id="bHint" class="small muted">${HINTB[p]}</div></div>`}
+const HINTB={lejos:'B tan lejos que no cuenta: al menos 10 veces la AB/2 más abierta. La app no corrige; solo te avisa si quedó cerca.',
+  escuadra:'B sobre la línea en ángulo recto que pasa por O (regla 3-4-5 o 6-8-10). M y N quedan a la misma distancia de B y B no cambia la lectura. Ponlo a 100 m o más para que un error pequeño en la escuadra no pese.',
+  atras:'B sobre la misma línea, del lado contrario a A. La app corrige K con la distancia de B. Mide la distancia en línea recta, no por donde va el cable.',
+  medida:'B donde haya espacio, en cualquier dirección. Clava una estaca P sobre la línea, hacia A (por ejemplo a 20 m de O), y mide en línea recta B–O y B–P. Con esas distancias la app ubica B y corrige.'};
+function verB(){const a=$('#edArreglo'),p=$('#edPosB'),bx=$('#bBox');if(!a||!p||!bx)return;
+  bx.style.display=a.value==='semi'?'flex':'none';const v=p.value;
+  $('#bMed').style.display=v==='medida'?'flex':'none';$('#bHint').textContent=HINTB[v]||'';
+  $('#lbDistB').textContent=v==='lejos'?'Distancia aproximada de B al centro O (m)':'Distancia de B al centro O (m), en línea recta'}
+document.addEventListener('change',e=>{const id=e.target&&e.target.id;if(id==='edArreglo'||id==='edPosB')verB()});
 function guardarEd(){
   const g=id=>$('#'+id)?.value.trim()||'';
   if(!g('edNombre')){toast('Ponle un nombre al sondeo');$('#edNombre').focus();return}
-  const base={nombre:g('edNombre'),lugar:g('edLugar'),fecha:g('edFecha'),modo:g('edModo')||'iv',alt:num(g('edAlt')),x:num(g('edX')),linea:(g('edLinea')||'').trim(),arreglo:g('edArreglo')||'schlum',elec:g('edElec')||'acero',distB:num(g('edDistB')),notas:g('edNotas')};
+  const base={nombre:g('edNombre'),lugar:g('edLugar'),fecha:g('edFecha'),modo:g('edModo')||'iv',alt:num(g('edAlt')),x:num(g('edX')),linea:(g('edLinea')||'').trim(),arreglo:g('edArreglo')||'schlum',elec:g('edElec')||'acero',distB:num(g('edDistB')),posB:g('edPosB')||'lejos',distBP:num(g('edDistBP')),distOP:num(g('edDistOP')),notas:g('edNotas')};
   if(V.nuevo){const tpl=TPL[g('edTpl')]||[];
     const s=Object.assign({id:uid(),filas:tpl.map(([ab,mn])=>fila({ab,mn}))},base);
     if(V.desdeSitio&&S.sitioTmp){const T=S.sitioTmp;for(const k of SITIO_CAMPOS){if(k==='alt'||k==='altAuto'||k==='altXY')continue;if(T[k]!==undefined&&T[k]!==null)s[k]=JSON.parse(JSON.stringify(T[k]))}
@@ -706,6 +736,10 @@ function actualizarRes(){
    <div class="num">${p==null?'—':fmt(p)} <span class="unit">Ω·m</span></div>
    <div class="k">K = ${k==null?'—':fmt(k,2)} m${s.modo==='iv'&&dvProm(f)!=null?` · ΔV prom = ${fmt(dvProm(f),2)} mV`:''}</div>`;
   const av=[];const ab=num(f.ab),mn=num(f.mn);
+  if(esSemi(s)&&ab>0&&mn>0){const e=pesoB(s,ab,mn),p=posB(s);
+    if(p==='lejos'&&e!=null&&e>2)av.push(`Semi-Schlumberger: con B a ${fmtg(s.distB)} m, si quedó en la misma línea esta lectura sale hasta ${fmt(e,0)} % alta. En <b>Editar</b> escoge dónde quedó B para que la app lo corrija.`);
+    else if(p!=='lejos'&&p!=='escuadra'&&e!=null&&e>30)av.push(`Semi-Schlumberger: en esta medida B pesa ${fmt(e,0)} % del voltaje. La app lo corrige, pero si el terreno cambia de lado a lado la corrección pierde exactitud. Si puedes, aleja B.`);
+    else if(faltaB(s)&&p!=='lejos')av.push(`Semi-Schlumberger: falta ${faltaB(s)} (en <b>Editar</b>). Mientras tanto K se calcula como si B estuviera en el infinito.`)}
   if((num(f.hA)!=null||num(f.hB)!=null)&&num(s.alt)==null&&num(f.dA)==null&&num(f.dB)==null)av.push('Anotaste la altitud de A o B, pero el sondeo no tiene altitud. Ponla en los datos del sondeo, o escribe mejor el cambio (+ sube, − baja) desde la medida anterior.');
   {const ac=$('#accAB'),z=zRel(s,f);if(ac)ac.innerHTML=z?`Hasta esta medida: <b>A ${sgn(z.zA)} m</b> y <b>B ${sgn(z.zB)} m</b> respecto al centro.`:'';}
   {const z=zRel(s,f);if(z&&ab>0){const p=Math.max(Math.abs(z.zA),Math.abs(z.zB))/ab*100;if(p>10)av.push(`El terreno es inclinado (hasta ${fmt(p,0)} % de la apertura). El K ya usa la distancia real, pero el relieve también distorsiona la corriente: toma el resultado con reserva y, si puedes, ubica la línea sobre terreno más plano.`)}}
@@ -727,8 +761,8 @@ function niceHi(v){const e=Math.floor(Math.log10(v)),b=10**e;for(const m of [1,2
 const ticksLog=(a,b)=>{const out=[];for(let e=Math.floor(Math.log10(a));e<=Math.ceil(Math.log10(b));e++)for(let m=1;m<=9;m++){const v=m*10**e;if(v>=a*0.999&&v<=b*1.001)out.push({v,m})}return out};
 const labLog=v=>v>=1000?(+(v/1000).toPrecision(3))+'k':String(+v.toPrecision(3)).replace('.',',');
 /** Datos comunes para dibujar la curva (pantalla y PDF). */
-function curvaTeo(groups,M){const teo=[];for(const [mn0,g] of groups){const mn=mn0||0.01,lo=Math.max(g[0].ab,mn/2*1.05),hi=g[g.length-1].ab;if(!(hi>lo))continue;
-    const n=Math.max(2,Math.ceil(10*Math.log10(hi/lo))+1),pp=[];for(let k=0;k<n;k++){const sab=lo*Math.pow(hi/lo,k/(n-1)),v=SEV.rhoa(sab,mn,M.rho,M.h);if(v>0)pp.push([sab,v])}teo.push(pp)}return teo}
+function curvaTeo(groups,M,s){const teo=[];for(const [mn0,g] of groups){const mn=mn0||0.01,lo=Math.max(g[0].ab,mn/2*1.05),hi=g[g.length-1].ab;if(!(hi>lo))continue;
+    const n=Math.max(2,Math.ceil(10*Math.log10(hi/lo))+1),pp=[];for(let k=0;k<n;k++){const sab=lo*Math.pow(hi/lo,k/(n-1)),g=s?gInv(s,sab,mn):null,v=g?SEV.rhoaG(g,M.rho,M.h):SEV.rhoa(sab,mn,M.rho,M.h);if(v>0)pp.push([sab,v])}teo.push(pp)}return teo}
 function curvaDatos(s,M,I){
   const pts=s.filas.map((f,i)=>({i,ab:num(f.ab),mn:num(f.mn),p:rho(s,f),off:!!f.off,e:errEf(s,f)})).filter(o=>o.ab>0&&o.p>0);
   if(!pts.length)return null;
@@ -739,7 +773,7 @@ function curvaDatos(s,M,I){
   if(x1/x0<10)x1=x0*10;if(y1/y0<10){y0=niceLo(y0/2);y1=niceHi(y1*2)}
   const groups=new Map();for(const o of pts){if(o.off)continue;if(!groups.has(o.mn))groups.set(o.mn,[]);groups.get(o.mn).push(o)}
   for(const g of groups.values())g.sort((a,b)=>a.ab-b.ab);
-  return{pts,offPts:pts.filter(o=>o.off),x0,x1,y0,y1,groups,zs,zsI,teo:M?curvaTeo(groups,M):[],teoI:I?curvaTeo(groups,I):[]}}
+  return{pts,offPts:pts.filter(o=>o.off),x0,x1,y0,y1,groups,zs,zsI,teo:M?curvaTeo(groups,M,s):[],teoI:I?curvaTeo(groups,I,s):[]}}
 function curva(s,opt={}){
   const M=opt.model,I=opt.ipi,C=curvaDatos(s,M,I);
   if(!C)return `<div class="empty">Cuando anotes las primeras medidas, aquí aparece la curva.</div>`;
@@ -773,7 +807,7 @@ function curva(s,opt={}){
   ${modelo}${segs}${offDots}${dots}</svg><div class="legend">${leg}</div>`}
 
 /* ---------- capas: interpretación tipo IPI2Win ---------- */
-function datosInv(s){return s.filas.filter(f=>!f.off).map(f=>({ab:num(f.ab),mn:num(f.mn)||Math.max(0.01,num(f.ab)/10),rho:rho(s,f),w:(()=>{const e=errEf(s,f);return e==null?1:Math.max(0.25,1/Math.max(1,e/2))})()})).filter(d=>d.ab>0&&d.rho>0&&d.ab>d.mn/2)}
+function datosInv(s){return s.filas.filter(f=>!f.off).map(f=>({ab:num(f.ab),mn:num(f.mn)||Math.max(0.01,num(f.ab)/10),rho:rho(s,f),w:(()=>{const e=errEf(s,f);return e==null?1:Math.max(0.25,1/Math.max(1,e/2))})()})).filter(d=>d.ab>0&&d.rho>0&&d.ab>d.mn/2).map(d=>{const g=gInv(s,d.ab,d.mn);if(g)d.g=g;return d})}
 function material(r){
   if(r<1)return'Agua salada o arcilla muy salina';if(r<10)return'Arcilla, o arena con agua salobre';
   if(r<30)return'Arcilla arenosa o limo húmedo';if(r<100)return'Arena o grava con agua dulce';
@@ -1111,12 +1145,52 @@ function cargarEstudios(){let n=0,c=0;for(const o of ESTUDIOS){const ex=S.sondeo
 /* Semi-Schlumberger (polo-dipolo): B muy lejos y solo se abre A. Sobre capas horizontales da la misma ρa que el
    Schlumberger con AB/2 = L (distancia de A al centro de MN), así que la inversión no cambia; solo K se duplica. */
 const ELEC={acero:'Varillas de acero (lo normal)',impol:'Electrodos impolarizables (cobre y sulfato de cobre)'};
-const ARREGLOS={schlum:'Schlumberger (A y B simétricos)',semi:'Semi-Schlumberger (B fijo muy lejos, solo se abre A)'};
+const ARREGLOS={schlum:'Schlumberger (A y B simétricos)',semi:'Semi-Schlumberger (B fijo, solo se abre A)'};
 const esSemi=s=>!!s&&s.arreglo==='semi';
+/* v27: dónde quedó B en el semi-Schlumberger. Con la posición de B la app calcula el K exacto (fórmula completa de
+   4 electrodos) y el modelo de capas usa la misma geometría, así que la lectura sale bien aunque B no esté en el infinito.
+   Los sondeos de antes (sin posB) quedan como 'lejos': igual que en la v26. */
+const POSB={lejos:'Muy lejos ("en el infinito"), sin corrección',escuadra:'En escuadra (90°) con la línea',atras:'Recto hacia atrás, en la misma línea',medida:'Otra dirección: mido B–O y B–P'};
+const posB=s=>esSemi(s)?(POSB[s.posB]?s.posB:'lejos'):null;
+const OP_DEF=20;
+/** Posición de B en metros, con O en el centro, x hacia A e y hacia un lado. null si B no se tiene en cuenta (lejos) o faltan datos. */
+function xyB(s){const p=posB(s);if(!p||p==='lejos')return null;const D=num(s.distB);if(!(D>0))return null;
+  if(p==='atras')return{x:-D,y:0};
+  if(p==='escuadra')return{x:0,y:D};
+  const d2=num(s.distBP),q=num(s.distOP)||OP_DEF;if(!(d2>0&&q>0)||D+d2<q||Math.abs(D-d2)>q)return null;
+  const x=(D*D-d2*d2+q*q)/(2*q);return{x,y:Math.sqrt(Math.max(D*D-x*x,0))}}
+/** Qué le falta a la posición de B (texto) o '' si está completa. */
+function faltaB(s){const p=posB(s);if(!p)return'';const D=num(s.distB);
+  if(p==='lejos')return D>0?'':'la distancia de B al centro';
+  if(!(D>0))return p==='medida'?'la distancia de B al centro O':'la distancia de B al centro';
+  if(p==='medida'){const d2=num(s.distBP),q=num(s.distOP)||OP_DEF;if(!(d2>0))return'la distancia de B a la estaca P';
+    if(D+d2<q||Math.abs(D-d2)>q)return'revisar B–O, B–P y O–P: con esas tres distancias no se puede armar el triángulo'}
+  return''}
+/** Distancias A–M, A–N, B–M, B–N (B null si está en el infinito). L: AB/2 medida sobre el terreno; zA, zB: alturas respecto al centro. */
+function geoSemi(s,L,mn,zA=0,zB=0,B=xyB(s)){const a=mn/2,dA=Math.sqrt(Math.max(L*L-zA*zA,0));if(!(dA>a))return null;
+  const g={AM:Math.hypot(dA-a,zA),AN:Math.hypot(dA+a,zA),BM:null,BN:null};
+  if(B){g.BM=Math.hypot(B.x-a,B.y,zB);g.BN=Math.hypot(B.x+a,B.y,zB);if(!(g.BM>0.01&&g.BN>0.01))return null}
+  return g}
+function kGeo(g){if(!g)return null;const d=1/g.AM-1/g.AN-(g.BM!=null?1/g.BM-1/g.BN:0);return d>0?2*Math.PI/d:null}
+/** Cuánto pesa B en el voltaje entre M y N, en % del de A. */
+function pesoGeo(g){return g&&g.BM!=null?Math.abs(1/g.BM-1/g.BN)/(1/g.AM-1/g.AN)*100:0}
+/** Peso de B en una medida (%), con la posición anotada, o, si B está "lejos", suponiéndolo recto atrás a la distancia anotada (el peor caso). */
+function pesoB(s,L,mn){if(!esSemi(s)||!(L>0&&mn>0))return null;let B=xyB(s);
+  if(!B){const D=num(s.distB);if(posB(s)!=='lejos'||!(D>0))return null;B={x:-D,y:0}}
+  return pesoGeo(geoSemi(s,L,mn,0,0,B))}
+/** Para el modelo de capas: la geometría horizontal (sin alturas) de una medida del semi con B a distancia finita, o null. */
+function gInv(s,L,mn){if(!esSemi(s))return null;const B=xyB(s);if(!B)return null;const g=geoSemi(s,L,mn,0,0,B),k=kGeo(g);
+  return k?{k,am:g.AM,an:g.AN,bm:g.BM,bn:g.BN}:null}
+/** Texto corto de dónde quedó B, para el informe y los archivos. */
+function descB(s){const p=posB(s),D=num(s.distB),d=D>0?fmtg(D)+' m':'distancia no anotada';
+  if(p==='lejos')return`B fijo muy lejos (${d}), sin corrección; K doble`;
+  if(p==='escuadra')return`B en escuadra (90°) a ${d}; K exacto`;
+  if(p==='atras')return`B recto hacia atrás a ${d}; K exacto con la posición de B`;
+  return`B en otra dirección: B–O ${d}, B–P ${num(s.distBP)>0?fmtg(s.distBP)+' m':'—'}, O–P ${fmtg(num(s.distOP)||OP_DEF)} m; K exacto con la posición de B`}
 /** Alturas de A y B respecto al centro (m). Se escriben como altitud (m s.n.m.); M y N se toman a la altitud del centro del sondeo (la de las coordenadas). */
 /** Altura de A y B respecto al centro (m). Se acumulan los cambios anotados en cada medida (+ sube, − baja) desde la medida anterior; si una medida no tiene dato, A o B siguen donde estaban. Si hay altitud directa (m s.n.m.) y el sondeo tiene altitud, esa manda. */
 function zRel(s,f){let zA=0,zB=0,hay=false;
-  for(const g of s.filas){const da=num(g.dA),db=num(g.dB);if(da!=null){zA+=da;hay=true}if(db!=null){zB+=db;hay=true}if(g===f)break}
+  for(const g of (s.filas||[])){const da=num(g.dA),db=num(g.dB);if(da!=null){zA+=da;hay=true}if(db!=null){zB+=db;hay=true}if(g===f)break}
   const c=num(s.alt),a=num(f.hA),b=num(f.hB);
   if(c!=null&&a!=null){zA=a-c;hay=true}if(c!=null&&b!=null){zB=b-c;hay=true}
   return hay?{zA,zB}:null}
@@ -1128,13 +1202,21 @@ function K3D(L,mn,zA,zB,semi){const a=mn/2,dA=Math.sqrt(Math.max(L*L-zA*zA,0)),d
   if(semi){const d=1/AM-1/AN;return d>0?2*Math.PI/d:null}
   const BM=Math.hypot(dB+a,zB),BN=Math.hypot(dB-a,zB),d=1/AM-1/BM-1/AN+1/BN;return d>0?2*Math.PI/d:null}
 function Ks(s,f){const k=K(f.ab,f.mn);if(k==null)return null;const semi=esSemi(s),z=zRel(s,f);
+  if(semi){const kk=kGeo(geoSemi(s,num(f.ab),num(f.mn),z?z.zA:0,z?z.zB:0));return kk!=null?kk:2*k}
   if(z&&(z.zA||z.zB)){const k3=K3D(num(f.ab),num(f.mn),z.zA,z.zB,semi);if(k3!=null)return k3}
-  return k*(semi?2:1)}
+  return k}
 function maxAB(s){return Math.max(0,...s.filas.map(f=>num(f.ab)||0))}
-function avisoArreglo(s){if(!esSemi(s))return'';const L=maxAB(s),b=num(s.distB);
-  if(!(b>0))return`<div class="note warn small"><b>Semi-Schlumberger:</b> anota en <b>Editar</b> la distancia del centro al electrodo B. Debe ser al menos 5 a 10 veces el AB/2 más abierto${L?` (aquí, ${fmtg(5*L)} m o más)`:''}.</div>`;
-  if(L&&b<5*L)return`<div class="note warn small"><b>Semi-Schlumberger:</b> B está a ${fmtg(b)} m y A llega a ${fmtg(L)} m. B debería estar al menos a ${fmtg(5*L)} m (5 veces). Las lecturas largas pueden salir alteradas.</div>`;
-  return`<div class="note info small">Arreglo <b>semi-Schlumberger</b>: B a ${fmtg(b)} m. K se calcula el doble que en el Schlumberger; en la columna AB/2 va la distancia de A al centro.</div>`}
+function avisoArreglo(s){if(!esSemi(s))return'';const L=maxAB(s),p=posB(s),D=num(s.distB),fal=faltaB(s);
+  const mnL=(()=>{const f=s.filas.filter(f=>num(f.ab)===L)[0];return f?num(f.mn):L/10})()||L/10;
+  const w=(c,tx)=>`<div class="note ${c} small"><b>Semi-Schlumberger:</b> ${tx}</div>`;
+  if(fal)return w('warn',`falta ${fal}. Escríbelo en <b>Editar</b>.${p==='lejos'?` B debe quedar al menos a 10 veces la AB/2 más abierta${L?` (aquí, ${fmtg(10*L)} m o más)`:''}, o, mejor, escoge dónde quedó B (en escuadra, recto atrás u otra dirección) para que la app corrija.`:''}`);
+  if(p==='lejos'){const e=L?pesoB(s,L,mnL):null;
+    if(e!=null&&e>2)return w('warn',`B está a ${fmtg(D)} m y A llega a ${fmtg(L)} m. Si B quedó en la misma línea, la medida más larga sale hasta <b>${fmt(e,0)} % alta</b>. Escoge en <b>Editar</b> dónde quedó B para que la app lo corrija.`);
+    return w('info',`B a ${fmtg(D)} m, tomado como si estuviera en el infinito (K doble del Schlumberger). En la columna AB/2 va la distancia de A al centro.`)}
+  if(p==='escuadra'){const B5={x:D*Math.sin(5*Math.PI/180),y:D*Math.cos(5*Math.PI/180)},e=L?pesoGeo(geoSemi(s,L,mnL,0,0,B5)):0;
+    return w(e>5?'warn':'info',`B en escuadra a ${fmtg(D)} m: M y N quedan a la misma distancia de B y B no cambia la lectura. Si la escuadra quedó torcida 5°, la medida más larga cambiaría ${fmt(e,1)} %${e>5?': aleja B o revisa bien la escuadra':''}.`)}
+  const e=L?pesoB(s,L,mnL):0;
+  return w(e>30?'warn':'info',`${descB(s)}. En la medida más larga B pesa ${fmt(e,0)} % del voltaje; la app ya lo corrige en K y en el cálculo de capas.${e>30?' Es mucho: si el terreno cambia de lado a lado, la corrección pierde exactitud. Si puedes, aleja B.':''}`)}
 
 /* ---- pozo de referencia junto al SEV ---- */
 const pozoVacio=()=>({nombre:'',dist:null,fecha:'',prof:null,nivel:null,ec:null,caudal:null,notas:'',capas:[]});
@@ -1245,10 +1327,15 @@ function vGuia(){
    <li>La plantilla <b>"De 1 a 150 m, con empalmes"</b> ya trae esa secuencia: AB/2 de 1, 1,5, 2, 3, 4, 5 y 7 m con MN 0,5; luego 7, 10, 15, 20 y 30 m con MN 2; 30, 40, 50 y 70 m con MN 5; y 70, 100 y 150 m con MN 10.</li>
    <li>Aproximadamente, la profundidad que alcanzas es entre AB/2 ÷ 3 y AB/2 ÷ 2.</li></ol>
    <p><b>Semi-Schlumberger (cuando no puedes abrir hacia un lado: una vía, un río, un lindero)</b></p>
-   <ol><li>Clava la estaca del <b>centro</b> como siempre. M y N quedan en el centro, juntos.</li>
-   <li><b>B se lleva muy lejos</b> hacia el lado donde sí hay espacio, a por lo menos 5 a 10 veces la AB/2 más grande que vayas a medir, y <b>se deja fijo</b>. Usa 2 o 3 varillas juntas y bien mojadas, porque B necesita muy buen contacto.</li>
-   <li>Solo se mueve <b>A</b>, siempre del mismo lado: a la distancia AB/2 que indica la app, medida desde la estaca del centro.</li>
-   <li>En la app, al crear el sondeo (o en <b>Editar</b>) escoge el arreglo <b>Semi-Schlumberger</b> y escribe la <b>distancia a B</b>. La app calcula <b>K el doble</b> y te avisa si B quedó muy cerca.</li>
+   <ol><li>Clava la estaca del <b>centro O</b> como siempre. M y N quedan en el centro, uno a cada lado.</li>
+   <li>Solo se mueve <b>A</b>, siempre del mismo lado y en línea recta: a la distancia AB/2 que indica la app, medida desde la estaca del centro.</li>
+   <li><b>B se deja fijo</b> durante todo el sondeo. Usa 2 o 3 varillas juntas y bien mojadas, porque B necesita muy buen contacto. Puedes ponerlo de una de estas formas (de la mejor a la peor):<ul>
+     <li><b>En escuadra (90°) con la línea</b>, sobre la recta que sale de O en ángulo recto. Así M y N quedan a la misma distancia de B y B no cambia la lectura. Saca la escuadra con la regla 3-4-5 (o 6-8-10, mejor): mide 6 m desde O sobre la línea, 8 m desde O hacia donde va B, y mueve esa cinta hasta que la diagonal entre las dos puntas dé 10 m. Luego alinea estacas mirando por las dos primeras hasta llegar a B. Ponlo a <b>100 m o más</b>: a 100 m, B no se puede salir más de unos 5 m de esa recta.</li>
+     <li><b>Recto hacia atrás</b>, en la misma línea pero del lado contrario a A. Es la dirección en que B más pesa: sin corrección, con B a 100 m y A a 80 m la lectura saldría como 64 % alta. Anota la distancia de B y la app lo corrige.</li>
+     <li><b>En otra dirección</b>, donde haya espacio (un lote, un potrero). Clava una estaca <b>P</b> sobre la línea, hacia A (por ejemplo a 20 m de O) y mide <b>en línea recta</b> con la cinta: B–O y B–P. Con esas dos distancias la app ubica B y corrige. No uses el GPS del celular para esto: su error es muy grande.</li>
+     <li><b>Muy lejos</b> ("en el infinito"): a 10 veces la AB/2 más abierta o más. La app no corrige; solo avisa si quedó cerca.</li></ul></li>
+   <li>En la app, al crear el sondeo (o en <b>Editar</b>) escoge el arreglo <b>Semi-Schlumberger</b>, escoge <b>dónde quedó B</b> y escribe sus distancias. La app calcula el <b>K exacto</b> con la posición de B (fórmula completa de 4 electrodos) y usa la misma geometría al calcular las capas.</li>
+   <li>El cable de B puede ir por cualquier camino (por encima de una pared, rodeando una casa): lo que importa es dónde queda <b>clavado</b> B. Las distancias se miden siempre en línea recta.</li>
    <li>Los empalmes (ampliar MN) se hacen igual que en Schlumberger.</li></ol>
    <p>Si el terreno no es plano, mira el recuadro <b>"¿Cuánto subió o bajó A y B?"</b> dentro de cada medida (capítulo 14).</p>`),
   CAP('mano','★ Empieza aquí (3 de 4): medir a mano, con libreta y multímetros',`<p><b>Cómo es el equipo.</b> Todo va en una sola caja con tres zonas: 12/120 V, alto voltaje y medida. Los controles que usas:</p>
@@ -1325,7 +1412,7 @@ function vGuia(){
    <li><b>Distancias</b>: deja la plantilla <b>"De 1 a 150 m, con empalmes"</b>. Ya trae AB/2 y MN de cada medida; en el campo solo escribes las lecturas.</li>
    <li><b>Coordenadas</b>: si empezaste por <b>Nuevo sitio</b>, ya vienen. Si no, en la pestaña <b>Sitio</b> toca <b>Usar mi ubicación</b> parado en la estaca del centro, o pega el punto de Google Maps. Salen en el informe y sirven para calcular las distancias entre SEV.</li>
    <li><b>Altitud</b>, <b>Línea</b> y <b>Posición X</b> son opcionales. Llénalas si vas a hacer varios SEV en una misma línea (para el Perfil 2D).</li>
-   <li><b>Arreglo</b>: deja <b>Schlumberger</b>. Usa <b>semi-Schlumberger</b> solo si no hay espacio para abrir los dos lados (ver capítulo 11).</li></ol>${IR('nuevo','Crear un sondeo')}`),
+   <li><b>Arreglo</b>: deja <b>Schlumberger</b>. Usa <b>semi-Schlumberger</b> solo si no hay espacio para abrir los dos lados; en ese caso escoge dónde quedó B y escribe sus distancias (ver capítulo 11).</li></ol>${IR('nuevo','Crear un sondeo')}`),
   CAP('sitio','2b. El sitio: coordenadas, geología y trabajo sin señal',`<p><b>La idea:</b> tú solo pones las coordenadas. La app hace el resto.</p>
    <ol><li>En la pantalla principal toca <b>📍 Nuevo sitio</b>.</li>
    <li>Pon las coordenadas de una de estas formas:<ul><li><b>📡 Usar mi ubicación</b>: parado en el sitio, toma el GPS del celular (necesita dar permiso de ubicación; no funciona desde 192.168.4.1).</li><li><b>Pegar</b>: en Google Maps deja el dedo apretado sobre el punto, copia los dos números y pégalos en <b>O pega las coordenadas juntas</b>.</li><li>O escribe la latitud y la longitud en sus casillas.</li></ul></li>
@@ -1377,11 +1464,24 @@ function vGuia(){
    <li>También lee el archivo que baja la <b>página del equipo digital</b> y los <b>respaldos</b> de la app.</li>
    <li><b>Geología sin señal:</b> la app trae un resumen de la geología y el agua de cada departamento del país. Además, al poner las coordenadas con señal, guarda sola la geología del SGC de unos 20 km a la redonda (<b>zona para viajar</b>): en el campo, sin señal, la app saca de ahí la roca de cualquier punto cercano. Para una zona más grande, usa <b>Zona grande (50 km)</b> en la pestaña <b>Sitio</b>. El <b>paquete de zona</b> (archivo) sigue sirviendo si alguien te prepara uno.</li>
    <li><b>Estudios de referencia</b>: el botón agrega sondeos de informes reales de la región (San Fernando, Clínica Avidavi, Río Piedras, La Mikera, Isabelita) para practicar y comparar. No repite los que ya estén.</li></ul>${IR('importar','Abrir Importar')}`),
-  CAP('semi','11. Semi-Schlumberger (cuando no hay espacio)',`<ul><li>Sirve cuando no puedes abrir la línea hacia un lado (una vía, un río, un lindero).</li>
-   <li><b>B</b> se lleva <b>muy lejos</b>, al menos 5 a 10 veces el A más abierto, y se deja fijo. Solo se mueve <b>A</b>; M y N quedan en el centro.</li>
-   <li>En <b>Editar</b> escoge el arreglo <b>Semi-Schlumberger</b> y escribe la distancia a B. En AB/2 anotas la distancia de A al centro.</li>
-   <li>La app calcula <b>K el doble</b> y te avisa si B quedó muy cerca.</li>
-   <li>B necesita muy buen contacto: 2 o 3 varillas juntas, mojadas con agua y sal.</li></ul>`),
+  CAP('semi','11. Semi-Schlumberger (cuando no hay espacio)',`<ul><li>Sirve cuando no puedes abrir la línea hacia un lado (una vía, un río, un lindero, una pared). Con la mitad del espacio en línea recta mides casi igual de hondo.</li>
+   <li>Solo se mueve <b>A</b>; M y N quedan en el centro O y <b>B se deja fijo</b>. En AB/2 anotas la distancia de A al centro.</li>
+   <li><b>Qué es "B en el infinito":</b> la corriente sale por A y vuelve por B. M y N sienten el voltaje de los dos. La fórmula simple del semi-Schlumberger (K el doble del Schlumberger) solo cuenta A, porque supone a B tan lejos que no se siente. Si B está más cerca, M y N también lo sienten y esa fórmula da una ρa equivocada.</li>
+   <li><b>En Editar</b> escoge el arreglo <b>Semi-Schlumberger</b> y dónde quedó B:<ul>
+     <li><b>En escuadra (90°)</b>: escribe la distancia B–O. Es la mejor posición: B no cambia la lectura. Ponlo a 100 m o más para que un error pequeño en la escuadra no pese (la app te dice cuánto cambiaría la lectura más larga si la escuadra quedó torcida 5°).</li>
+     <li><b>Recto hacia atrás</b>: escribe la distancia B–O. La app corrige K.</li>
+     <li><b>Otra dirección</b>: escribe B–O, B–P y O–P (P es una estaca sobre la línea, hacia A; si no escribes O–P, la app toma 20 m). La app ubica B y corrige K.</li>
+     <li><b>Muy lejos</b>: escribe la distancia aproximada. La app no corrige (K el doble) y te avisa cuánto podría salir alta la lectura si B quedó en la misma línea.</li></ul></li>
+   <li><b>Qué tan lejos poner B</b> (error de la medida con A a 80 m, sin corrección):
+     <table class="datos"><tr><th>B a</th><th>Recto atrás</th><th>Diagonal 45°</th><th>Escuadra torcida 5°</th></tr>
+     <tr><td>60 m</td><td>178 %</td><td>125 %</td><td>15 %</td></tr>
+     <tr><td>100 m</td><td>64 %</td><td>45 %</td><td>5 %</td></tr>
+     <tr><td>150 m</td><td>28 %</td><td>20 %</td><td>2,5 %</td></tr></table>
+     Con la posición de B anotada, la app corrige esos errores. Aun así, conviene B lejos: si B pesa más de 30 % del voltaje y el terreno cambia de lado a lado, la corrección pierde exactitud (la app avisa).</li>
+   <li>En cada medida, la app muestra cuánto pesa B. La columna <b>K</b> del informe ya viene con la posición de B.</li>
+   <li>El <b>cálculo de capas</b> usa la misma geometría (con B donde quedó), así que el modelo sale bien aunque B esté cerca. El archivo para <b>IPI2Win</b> lleva las ρa ya corregidas; IPI2Win las trata como Schlumberger, y si B pesa mucho su modelo puede diferir un poco del de la app.</li>
+   <li>B necesita muy buen contacto: 2 o 3 varillas juntas, mojadas con agua y sal.</li>
+   <li>Para ver cambios de lado a lado: mide con A hacia un lado y repite con A hacia el otro, con M y N en el mismo centro.</li></ul>`),
   CAP('consejos','12. Consejos de campo y seguridad',`<ul><li><b>500 V matan.</b> Nadie toca A, B ni los cables mientras S1 está apretado. Avisa en voz alta antes de cada pulso.</li>
    <li>Mueve S4, S6, S7 y S2 <b>solo con S1 suelto</b> y la corriente en 0. El selector MAN/AUTO, solo con el inversor apagado y después de apretar S3.</li>
    <li>En automático el equipo escoge la toma; en manual empieza con poco voltaje (S4 en 50–100 V) y sube solo si la señal sale baja.</li>
@@ -1394,7 +1494,14 @@ function vGuia(){
    <li><b>"Automático da capas absurdas"</b> (miles de Ω·m, error alto): la curva tiene puntos malos o efectos laterales. Revisa la curva y quita o repite los puntos sueltos.</li>
    <li><b>"Las dos polaridades no coinciden"</b>: contacto malo en M o N, o potencial natural cambiando. Moja los electrodos y repite.</li>
    <li><b>"No llega señal"</b>: algún cable suelto, o un electrodo sin contacto. Revisa la corriente: si es casi cero, el problema está en A o B.</li></ul>`),
-  CAP('nov','14. Novedades de esta versión',`<p><b>Versión v26 (3 de diciembre de 2026): el equipo escoge solo el voltaje</b></p><ul><li><b>Toma automática:</b> en AUTO el equipo escoge la toma del transformador (50 a 500 V). Sube si la señal está baja, baja si la corriente pasa de 400 mA y solo cambia con K1 abierto y la corriente en cero. En 📡 Equipo digital se ve la toma en uso y se puede dejar fija.</li><li>Cada medida leída del equipo guarda la toma que usó (sale en la nota de la medida).</li><li>Avisos nuevos: "amplía MN" cuando ya no puede subir más, "corriente alta aun en 50 V" y "no pasa corriente".</li><li>Botón <b>Prueba de relés</b>: prende uno por uno los relés de toma, KA y KB, sin dar corriente.</li><li>Guías al día para los dos armados: <b>con levas</b> (S4, S2 y S6 de levas) y <b>sin levas</b> (S4 pequeño y breaker A-B).</li></ul><p><b>Versión v25c (2 de diciembre de 2026): registro eléctrico</b></p><ul><li>El informe del estudio trae una sección propia, <b>Registro eléctrico: por qué se recomienda</b>: qué es, para qué sirve, por qué vale la pena, que tiene su propio costo (se acuerda con quien perfora) y que hay que programarlo con anticipación.</li><li><b>Diámetro del hueco piloto</b> en los datos de la empresa (8 pulgadas por defecto); sale en el resumen para el cliente y en las recomendaciones.</li></ul><p><b>Versión v25b (2 de diciembre de 2026): textos que protegen al perforador</b></p><ul><li><b>Método de perforación</b> en Estudio › datos de la empresa: rotación con lodo (por defecto) o martillo con aire. Con lodo, el informe pide el registro eléctrico siempre, anotar pérdidas de lodo, cambios de rata y ripio, y desarrollar el pozo antes de la prueba de bombeo.</li><li>Se habla de <b>zona favorable para buscar agua</b>, no de "capa con agua": el sondeo no ve el agua directamente.</li><li>La <b>profundidad es un estimado</b>: el pozo puede quedar más corto (si sale roca sana) o más largo (si sigue la roca fracturada o las capas con agua); la profundidad final la decide el perforador.</li><li>Responsabilidades, acuerdo de valor por metro y tope, y que <b>solo la prueba de bombeo y el análisis físico-químico</b> dicen cuánta agua y de qué calidad.</li><li>Explicación corta de qué es un SEV y qué es el registro eléctrico (resistividad, SP y rayos gamma).</li></ul><p><b>Versión v25 (2 de diciembre de 2026): informe más claro para el cliente</b></p><ul><li><b>Resumen para el cliente</b> al comienzo del informe: posibilidad de agua, dónde y hasta dónde perforar, qué sigue y qué no garantiza el estudio.</li><li><b>Registro eléctrico</b>: la recomendación de tomarlo en el hueco piloto antes de entubar, para decidir tubería y filtros. En roca dura con martillo y aire: anotar las fracturas y el caudal del soplado (el agua que el aire saca del hueco).</li><li><b>Responsabilidades</b>: el informe aclara que el estudio no garantiza el agua y que el diseño final sale del piloto y del registro.</li><li><b>Acuífero de la zona</b>: en vez de las provincias de todo el departamento, el informe y la pestaña Sitio muestran el acuífero local según el municipio (Santa Marta, Zona Bananera, Pivijay, río Magdalena, Ariguaní, Cesar, Media Guajira). En roca dura ya no se muestran fichas de sedimentos.</li><li>Botón visible <b>Editar, ordenar o borrar sondeos</b> encima de la lista.</li></ul><p><b>Versión v24d (2 de diciembre de 2026): la base del vecino se comprueba</b></p><ul><li>Antes de usar la profundidad de la roca que marca un sondeo vecino, la app la prueba con los datos del sondeo propio: si al ponerla el error se dispara, no la usa y lo explica en el informe.</li><li>La tabla de comparación y el texto dan el mismo espesor de la capa con agua.</li><li>Si querías explorar más hondo de lo que ve el sondeo recomendado, dice cuánto ve cada sondeo.</li><li>En roca dura, el informe ya no dice que el sitio está en una provincia de sedimentos del departamento.</li></ul><p><b>Versión v24c (2 de diciembre de 2026): tabla de interpretación en el informe y aviso del grafito</b></p><ul><li>El informe PDF trae la <b>tabla de interpretación usada</b> completa (de dónde sale el nombre de cada capa): rangos, material probable, qué significa para el pozo y la fuente. Si los sondeos usan tablas distintas, salen todas.</li><li><b>Aviso del grafito</b>: si el mapa del SGC dice que el sitio está en esquistos, una capa de menos de 5 Ω·m se lee como posible esquisto con grafito o arcilla, no como agua salada. Las conclusiones dicen cómo salir de dudas.</li></ul><p><b>Versión v24b (2 de diciembre de 2026): una sola tabla y perfil 2D</b></p><ul><li><b>Tablas de fábrica</b>: roca dura, sedimentos del Caribe y La Guajira, cada una con su fuente. Con la opción <b>Automática según la geología</b> (en Sitio → Tabla), la app escoge sola la que corresponde.</li><li><b>Una sola tabla para todo</b>: la columna de capas del PDF, las conclusiones y la recomendación usan la misma tabla, y el informe dice cuál fue. Tus tablas calibradas con pozos siguen mandando.</li><li><b>Perfil 2D</b>: la parte por debajo de lo confiable (más allá de la mitad de AB/2) se ve más tenue, con una línea gris punteada, y debajo del dibujo sale una <b>Lectura del perfil</b> (zona con agua, roca, capas salobres, datos malos y separación entre SEV). También en el PDF del perfil.</li><li><b>Sondeos vecinos</b>: además de las coordenadas, se reconocen por la misma línea y la posición X.</li><li><b>Separación entre SEV</b>: la ayuda del perfil explica cómo escogerla según la profundidad que buscas.</li></ul><p><b>Versión v24 (2 de diciembre de 2026): informe más certero</b></p><ul><li><b>Lectura según el ambiente</b>: en roca dura (granito, gneis, esquisto, según el mapa del SGC) y en los sedimentos del Caribe, las resistividades se leen con tablas propias de ese ambiente, y el informe dice qué tabla usó.</li><li><b>Un solo límite de profundidad</b>: el sondeo se interpreta hasta la mitad de AB/2 y la app ya no recomienda perforar más hondo que eso.</li><li><b>Calidad de los datos</b> en el informe: tramos que suben más de 45°, señal muy débil (menos de 0,05 Ω), MN fijo sin empalmes y sondeos que quedaron cortos.</li><li><b>Escoger sondeo</b>: el que no alcanzó a ver el fondo de la capa con agua ya no gana por eso; si un sondeo vecino (a menos de 100 m) ve la roca, se usa esa profundidad.</li><li><b>Más lectura de la curva</b>: tipo de curva (H, K, A, Q), qué dato es seguro cuando hay equivalencia, aviso cuando la curva termina subiendo (roca cerca), y protección del acuífero (S).</li><li><b>Terreno</b>: con las alturas anotadas en cada medida, el informe dice si la línea está en cañada, loma, ladera o plano, y lo tiene en cuenta.</li><li><b>Agua</b>: si anotas la conductividad (en el sondeo o en la pestaña Pozo), el informe la compara con la Resolución 2115 de 2007 (1.000 µS/cm) y la usa para separar arcilla de agua salobre.</li><li><b>Roca dura</b>: recomendaciones según la guía de Lachassagne y otros (2021): entrar apenas en la capa fisurada, parar si no salen fracturas nuevas.</li></ul><p><b>Versión v23 (2 de diciembre de 2026)</b></p><ul>
+  CAP('nov','14. Novedades de esta versión',`<p><b>Versión v27 (10 de diciembre de 2026): semi-Schlumberger con B donde se pueda</b></p><ul>
+   <li>En <b>Editar</b>, con el arreglo semi-Schlumberger, escoges <b>dónde quedó B</b>: muy lejos (como antes), en escuadra (90°), recto hacia atrás, u otra dirección midiendo B–O y B–P. Ver el capítulo 11.</li>
+   <li>Con la posición de B, la app calcula el <b>K exacto</b> (fórmula completa de 4 electrodos) y el <b>cálculo de capas</b> usa la misma geometría. Ya no hace falta llevar B a 10 veces la AB/2.</li>
+   <li>En cada medida y arriba de la lista sale <b>cuánto pesa B</b> y un aviso si conviene alejarlo o revisar la escuadra.</li>
+   <li>El informe PDF y los archivos CSV llevan dónde quedó B; el importador lee <b>Posicion B</b>, <b>Distancia B</b>, <b>Distancia B-P</b> y <b>Distancia O-P</b>.</li>
+   <li>La <b>página propia del equipo</b> (192.168.4.1/equipo) también tiene el semi-Schlumberger con las mismas opciones (antes solo calculaba Schlumberger).</li>
+   <li>Los sondeos que ya tenías en semi-Schlumberger quedan como <b>"muy lejos"</b> y dan los mismos resultados que antes.</li></ul>
+   <p><b>Versión v26 (3 de diciembre de 2026): el equipo escoge solo el voltaje</b></p><ul><li><b>Toma automática:</b> en AUTO el equipo escoge la toma del transformador (50 a 500 V). Sube si la señal está baja, baja si la corriente pasa de 400 mA y solo cambia con K1 abierto y la corriente en cero. En 📡 Equipo digital se ve la toma en uso y se puede dejar fija.</li><li>Cada medida leída del equipo guarda la toma que usó (sale en la nota de la medida).</li><li>Avisos nuevos: "amplía MN" cuando ya no puede subir más, "corriente alta aun en 50 V" y "no pasa corriente".</li><li>Botón <b>Prueba de relés</b>: prende uno por uno los relés de toma, KA y KB, sin dar corriente.</li><li>Guías al día para los dos armados: <b>con levas</b> (S4, S2 y S6 de levas) y <b>sin levas</b> (S4 pequeño y breaker A-B).</li></ul><p><b>Versión v25c (2 de diciembre de 2026): registro eléctrico</b></p><ul><li>El informe del estudio trae una sección propia, <b>Registro eléctrico: por qué se recomienda</b>: qué es, para qué sirve, por qué vale la pena, que tiene su propio costo (se acuerda con quien perfora) y que hay que programarlo con anticipación.</li><li><b>Diámetro del hueco piloto</b> en los datos de la empresa (8 pulgadas por defecto); sale en el resumen para el cliente y en las recomendaciones.</li></ul><p><b>Versión v25b (2 de diciembre de 2026): textos que protegen al perforador</b></p><ul><li><b>Método de perforación</b> en Estudio › datos de la empresa: rotación con lodo (por defecto) o martillo con aire. Con lodo, el informe pide el registro eléctrico siempre, anotar pérdidas de lodo, cambios de rata y ripio, y desarrollar el pozo antes de la prueba de bombeo.</li><li>Se habla de <b>zona favorable para buscar agua</b>, no de "capa con agua": el sondeo no ve el agua directamente.</li><li>La <b>profundidad es un estimado</b>: el pozo puede quedar más corto (si sale roca sana) o más largo (si sigue la roca fracturada o las capas con agua); la profundidad final la decide el perforador.</li><li>Responsabilidades, acuerdo de valor por metro y tope, y que <b>solo la prueba de bombeo y el análisis físico-químico</b> dicen cuánta agua y de qué calidad.</li><li>Explicación corta de qué es un SEV y qué es el registro eléctrico (resistividad, SP y rayos gamma).</li></ul><p><b>Versión v25 (2 de diciembre de 2026): informe más claro para el cliente</b></p><ul><li><b>Resumen para el cliente</b> al comienzo del informe: posibilidad de agua, dónde y hasta dónde perforar, qué sigue y qué no garantiza el estudio.</li><li><b>Registro eléctrico</b>: la recomendación de tomarlo en el hueco piloto antes de entubar, para decidir tubería y filtros. En roca dura con martillo y aire: anotar las fracturas y el caudal del soplado (el agua que el aire saca del hueco).</li><li><b>Responsabilidades</b>: el informe aclara que el estudio no garantiza el agua y que el diseño final sale del piloto y del registro.</li><li><b>Acuífero de la zona</b>: en vez de las provincias de todo el departamento, el informe y la pestaña Sitio muestran el acuífero local según el municipio (Santa Marta, Zona Bananera, Pivijay, río Magdalena, Ariguaní, Cesar, Media Guajira). En roca dura ya no se muestran fichas de sedimentos.</li><li>Botón visible <b>Editar, ordenar o borrar sondeos</b> encima de la lista.</li></ul><p><b>Versión v24d (2 de diciembre de 2026): la base del vecino se comprueba</b></p><ul><li>Antes de usar la profundidad de la roca que marca un sondeo vecino, la app la prueba con los datos del sondeo propio: si al ponerla el error se dispara, no la usa y lo explica en el informe.</li><li>La tabla de comparación y el texto dan el mismo espesor de la capa con agua.</li><li>Si querías explorar más hondo de lo que ve el sondeo recomendado, dice cuánto ve cada sondeo.</li><li>En roca dura, el informe ya no dice que el sitio está en una provincia de sedimentos del departamento.</li></ul><p><b>Versión v24c (2 de diciembre de 2026): tabla de interpretación en el informe y aviso del grafito</b></p><ul><li>El informe PDF trae la <b>tabla de interpretación usada</b> completa (de dónde sale el nombre de cada capa): rangos, material probable, qué significa para el pozo y la fuente. Si los sondeos usan tablas distintas, salen todas.</li><li><b>Aviso del grafito</b>: si el mapa del SGC dice que el sitio está en esquistos, una capa de menos de 5 Ω·m se lee como posible esquisto con grafito o arcilla, no como agua salada. Las conclusiones dicen cómo salir de dudas.</li></ul><p><b>Versión v24b (2 de diciembre de 2026): una sola tabla y perfil 2D</b></p><ul><li><b>Tablas de fábrica</b>: roca dura, sedimentos del Caribe y La Guajira, cada una con su fuente. Con la opción <b>Automática según la geología</b> (en Sitio → Tabla), la app escoge sola la que corresponde.</li><li><b>Una sola tabla para todo</b>: la columna de capas del PDF, las conclusiones y la recomendación usan la misma tabla, y el informe dice cuál fue. Tus tablas calibradas con pozos siguen mandando.</li><li><b>Perfil 2D</b>: la parte por debajo de lo confiable (más allá de la mitad de AB/2) se ve más tenue, con una línea gris punteada, y debajo del dibujo sale una <b>Lectura del perfil</b> (zona con agua, roca, capas salobres, datos malos y separación entre SEV). También en el PDF del perfil.</li><li><b>Sondeos vecinos</b>: además de las coordenadas, se reconocen por la misma línea y la posición X.</li><li><b>Separación entre SEV</b>: la ayuda del perfil explica cómo escogerla según la profundidad que buscas.</li></ul><p><b>Versión v24 (2 de diciembre de 2026): informe más certero</b></p><ul><li><b>Lectura según el ambiente</b>: en roca dura (granito, gneis, esquisto, según el mapa del SGC) y en los sedimentos del Caribe, las resistividades se leen con tablas propias de ese ambiente, y el informe dice qué tabla usó.</li><li><b>Un solo límite de profundidad</b>: el sondeo se interpreta hasta la mitad de AB/2 y la app ya no recomienda perforar más hondo que eso.</li><li><b>Calidad de los datos</b> en el informe: tramos que suben más de 45°, señal muy débil (menos de 0,05 Ω), MN fijo sin empalmes y sondeos que quedaron cortos.</li><li><b>Escoger sondeo</b>: el que no alcanzó a ver el fondo de la capa con agua ya no gana por eso; si un sondeo vecino (a menos de 100 m) ve la roca, se usa esa profundidad.</li><li><b>Más lectura de la curva</b>: tipo de curva (H, K, A, Q), qué dato es seguro cuando hay equivalencia, aviso cuando la curva termina subiendo (roca cerca), y protección del acuífero (S).</li><li><b>Terreno</b>: con las alturas anotadas en cada medida, el informe dice si la línea está en cañada, loma, ladera o plano, y lo tiene en cuenta.</li><li><b>Agua</b>: si anotas la conductividad (en el sondeo o en la pestaña Pozo), el informe la compara con la Resolución 2115 de 2007 (1.000 µS/cm) y la usa para separar arcilla de agua salobre.</li><li><b>Roca dura</b>: recomendaciones según la guía de Lachassagne y otros (2021): entrar apenas en la capa fisurada, parar si no salen fracturas nuevas.</li></ul><p><b>Versión v23 (2 de diciembre de 2026)</b></p><ul>
    <li><b>📍 Nuevo sitio</b>: primero las coordenadas (o el GPS del celular) y después el sondeo, que nace con todos los datos del sitio. Ver el capítulo 2b.</li>
    <li><b>Todo se carga solo con las coordenadas</b>: con señal, la app trae el municipio, la altitud, la geología del SGC y la imagen satelital del informe, sin tocar botones. Los botones siguen ahí por si quieres repetir.</li>
    <li><b>Municipio automático</b>: sin señal, el de la cabecera más cercana (lista oficial del DANE con los 1.122 municipios); con señal se confirma con OpenStreetMap. Si lo cambias a mano, la app lo respeta.</li>
@@ -1420,7 +1527,7 @@ function vGuia(){
    <li><b>Respaldo con aviso</b>: la pantalla principal muestra cuándo fue el último respaldo y una franja <b>Respaldo pendiente</b> si hay cambios sin respaldar. El archivo lleva fecha y hora, y se manda con <b>Compartir</b> (Gmail, Drive, WhatsApp). Al importar un respaldo, también vuelven los estudios (las fotos no).</li>
    <li><b>Perfil 2D con relieve</b>: si los sondeos tienen altitud, el perfil se dibuja sobre el terreno, con una línea café, y debajo sale el <b>Perfil del terreno</b> con escala vertical ampliada, el desnivel y la pendiente. El PDF del perfil también lo trae. El botón <b>Traer la altitud de los sondeos con coordenadas</b> llena las que falten, con internet.</li></ul>`),
   CAP('glos','15. Palabras clave',`<ul><li><b>Zona favorable</b>: tramo donde el sondeo ve materiales en los que puede haber agua (arena, grava, roca alterada o fracturada). El sondeo no ve el agua directamente.</li><li><b>Hueco piloto</b>: la primera perforación, más angosta (unas 8 pulgadas), donde se toman las muestras y el registro eléctrico antes de decidir el diseño del pozo.</li><li><b>Registro eléctrico</b>: medida dentro del hueco piloto con una sonda (resistividad, SP y rayos gamma) que dice dónde van los filtros, dónde hay arcilla y si el agua es dulce o salobre.</li><li><b>Desarrollo del pozo</b>: lavado del pozo ya entubado (agua limpia, dispersante, pistoneo o compresor) hasta que el agua salga clara; se hace antes de la prueba de bombeo.</li><li><b>Caudal del soplado</b>: con martillo y aire, el agua que el aire saca del hueco; sirve para ver qué fractura da agua.</li><li><b>AB/2</b>: distancia del centro a cada electrodo de corriente.</li><li><b>MN</b>: distancia entre los electrodos de potencial.</li>
-   <li><b>K</b>: factor de la geometría; corrige la distancia. K = π·((AB/2)² − (MN/2)²) ÷ MN.</li><li><b>ρa</b>: resistividad aparente = K × ΔV ÷ I (Ω·m).</li>
+   <li><b>K</b>: factor de la geometría; corrige la distancia. K = π·((AB/2)² − (MN/2)²) ÷ MN en Schlumberger. En semi-Schlumberger con B en el infinito es el doble; con B a distancia conocida, K = 2π ÷ (1/AM − 1/AN − 1/BM + 1/BN), donde AM es la distancia de A a M, y así las demás.</li><li><b>ρa</b>: resistividad aparente = K × ΔV ÷ I (Ω·m).</li>
    <li><b>Empalme</b>: repetir una AB/2 con dos MN distintos.</li><li><b>SP</b>: potencial natural del suelo, que se resta.</li>
    <li><b>RMS</b>: error promedio entre la curva medida y la del modelo.</li><li><b>Equivalencia</b>: modelos distintos que dan la misma curva.</li>
    <li><b>Saprolito</b>: roca podrida, alterada a tierra, que todavía conserva su estructura.</li><li><b>Conductividad (µS/cm)</b>: qué tan salada es el agua. Resistividad del agua = 10.000 ÷ conductividad.</li></ul>`)].join('');
@@ -2246,6 +2353,13 @@ const PLANTILLA=`# PLANTILLA SEV Campo  (una medida por línea)
 #
 # Sin títulos: 3 columnas = AB/2 MN RHOA; 4 = AB/2 MN I DV; 5 = AB/2 MN I DV1 DV2.
 # Para un empalme repite la misma AB/2 con el MN nuevo.
+#
+# Semi-Schlumberger (opcional, arriba de la tabla, una por línea, sin #):
+#   Arreglo;Semi-Schlumberger
+#   Posicion B;escuadra      (lejos, escuadra, atras o medida)
+#   Distancia B;150          (de B al centro O, en línea recta)
+#   Distancia B-P;160        (solo si Posicion B es medida)
+#   Distancia O-P;20         (solo si Posicion B es medida)
 AB/2	MN	RHOA
 1	0.5	20
 1.5	0.5	22
@@ -2299,7 +2413,7 @@ function leerImport(texto,archivo=''){
     const l=linea.trim();if(!l||l.startsWith('#')||l.startsWith('//'))continue;
     const c=partir(l);const c0=(c[0]||'').toLowerCase();
     if(/^modelo de capas/.test(c0)){enModelo=true;continue}
-    if(['sondeo','lugar','fecha','notas','altitud','posicion x','posición x','posicion','posición','linea','línea','perfil','arreglo','distancia b','distancia a b','latitud','longitud','departamento','municipio','tabla de materiales'].includes(c0)&&!filas.length){meta[c0]=c[1]||'';continue}
+    if(['sondeo','lugar','fecha','notas','altitud','posicion x','posición x','posicion','posición','linea','línea','perfil','arreglo','distancia b','distancia a b','posicion b','posición b','distancia b-p','distancia o-p','latitud','longitud','departamento','municipio','tabla de materiales'].includes(c0)&&!filas.length){meta[c0]=c[1]||'';continue}
     const nums=c.map(num);
     if(enModelo){if(nums[0]!=null&&nums[1]!=null){modelo.rho.push(nums[1]);if(nums[2]!=null)modelo.h.push(nums[2])}continue}
     const esCab=num(c[0])==null;
@@ -2317,7 +2431,7 @@ function leerImport(texto,archivo=''){
   const faltaMN=filas.some(f=>!(f.mn>0));
   const nombre=meta.sondeo||archivo.replace(/\.[^.]+$/,'').replace(/_IPI2Win$/,'').replace(/_/g,' ')||'Sondeo importado';
   const mod=modelo.rho.length>=2&&modelo.h.length===modelo.rho.length-1?modelo:null;
-  return{tipo:'medidas',modo,filas,faltaMN,nombre,lugar:meta.lugar||'',fecha:meta.fecha||today(),notas:meta.notas||'',alt:num(meta.altitud),x:num(meta['posicion x']??meta['posición x']??meta.posicion??meta['posición']),linea:(meta.linea||meta['línea']||meta.perfil||'').trim(),arreglo:/semi|polo/i.test(meta.arreglo||'')?'semi':'schlum',...(()=>{const la=meta.latitud,lo=meta.longitud;if(!la||!lo)return{};const c=leerCoords(la+' '+lo)||leerCoords(la+', '+lo);return c?{lat:c.lat,lon:c.lon}:{}})(),distB:num(meta['distancia b']??meta['distancia a b']),depto:meta.departamento||'',municipio:meta.municipio||'',modelo:mod,avisos,cols:cols?cols.filter(Boolean):null}}
+  return{tipo:'medidas',modo,filas,faltaMN,nombre,lugar:meta.lugar||'',fecha:meta.fecha||today(),notas:meta.notas||'',alt:num(meta.altitud),x:num(meta['posicion x']??meta['posición x']??meta.posicion??meta['posición']),linea:(meta.linea||meta['línea']||meta.perfil||'').trim(),arreglo:/semi|polo/i.test(meta.arreglo||'')?'semi':'schlum',...(()=>{const la=meta.latitud,lo=meta.longitud;if(!la||!lo)return{};const c=leerCoords(la+' '+lo)||leerCoords(la+', '+lo);return c?{lat:c.lat,lon:c.lon}:{}})(),distB:num(meta['distancia b']??meta['distancia a b']),posB:(()=>{const v=(meta['posicion b']??meta['posición b']??'').toLowerCase();return /escuadra|90/.test(v)?'escuadra':/atr/.test(v)?'atras':/medid|otra|direcc/.test(v)?'medida':'lejos'})(),distBP:num(meta['distancia b-p']),distOP:num(meta['distancia o-p']),depto:meta.departamento||'',municipio:meta.municipio||'',modelo:mod,avisos,cols:cols?cols.filter(Boolean):null}}
 function vImportar(){
   const r=V.imp,dest=V.impTarget?S.sondeos.find(x=>x.id===V.impTarget):null;
   let prev='';
@@ -2325,7 +2439,7 @@ function vImportar(){
   else if(r&&r.tipo==='respaldo')prev=`<section class="card" style="display:flex;flex-direction:column;gap:10px"><b>Respaldo con ${r.sondeos.length} sondeo(s)</b>
     <div class="small muted">${r.sondeos.map(x=>esc(x.nombre)).join(' · ')}</div>
     <button class="btn primary" data-a="impRespaldo">Agregar estos sondeos</button><p class="small muted" style="margin:0">No se borra nada de lo que ya tienes.</p></section>`;
-  else if(r&&r.tipo==='medidas'){const s0={modo:r.modo};
+  else if(r&&r.tipo==='medidas'){const s0={modo:r.modo,arreglo:r.arreglo,distB:r.distB,posB:r.posB,distBP:r.distBP,distOP:r.distOP,filas:r.filas||[]};
     const head=r.modo==='r'?'<th>R (Ω)</th>':r.modo==='iv'?'<th>I</th><th>ΔV 1</th><th>ΔV 2</th>':'';
     const rows=r.filas.slice(0,8).map((f,k)=>`<tr><td>${k+1}</td><td>${fmtg(f.ab)}</td><td>${fmtg(f.mn)}</td>${r.modo==='r'?`<td>${fmtg(f.r)}</td>`:r.modo==='iv'?`<td>${fmtg(f.i)}</td><td>${fmtg(f.dv1)}</td><td>${fmtg(f.dv2)}</td>`:''}<td>${f.mn>0||r.modo==='rho'?fmt(rho(s0,f)):'—'}</td></tr>`).join('');
     prev=`<section class="card" style="display:flex;flex-direction:column;gap:10px"><b>Encontré ${r.filas.length} medidas</b>
@@ -2366,7 +2480,7 @@ function crearDesdeImport(){
   const dest=V.impTarget?S.sondeos.find(x=>x.id===V.impTarget):null;
   if(dest){confirmar(`¿Reemplazar las ${dest.filas.length} medidas de "${dest.nombre}" por las ${filas.length} importadas?`,'Reemplazar',()=>{
       dest.filas=filas;dest.modo=r.modo;if(r.modelo)setModel(dest,r.modelo);saveNow();V.imp=null;go({view:'sondeo',sid:dest.id,tab:'medidas',impTarget:null});toast('Medidas reemplazadas')});return}
-  const s={id:uid(),nombre:($('#impNombre')?.value.trim())||r.nombre,lugar:r.lugar,fecha:r.fecha,modo:r.modo,alt:r.alt,x:r.x,linea:r.linea||'',arreglo:r.arreglo||'schlum',distB:r.distB??null,lat:r.lat??null,lon:r.lon??null,depto:r.depto,municipio:r.municipio,notas:r.notas,filas};
+  const s={id:uid(),nombre:($('#impNombre')?.value.trim())||r.nombre,lugar:r.lugar,fecha:r.fecha,modo:r.modo,alt:r.alt,x:r.x,linea:r.linea||'',arreglo:r.arreglo||'schlum',distB:r.distB??null,posB:r.posB||'lejos',distBP:r.distBP??null,distOP:r.distOP??null,lat:r.lat??null,lon:r.lon??null,depto:r.depto,municipio:r.municipio,notas:r.notas,filas};
   if(r.modelo)setModel(s,r.modelo);
   S.sondeos.unshift(s);saveNow();V.imp=null;V.impTexto='';go({view:'sondeo',sid:s.id,tab:'medidas'});toast(`Sondeo importado con ${filas.length} medidas`)}
 function importarRespaldo(){const r=V.imp;if(!r||r.tipo!=='respaldo')return;let n=0,ni=0;const idMap={};
@@ -2409,7 +2523,7 @@ function csvExcel(s){
   const head=['Medida','AB/2 (m)','MN (m)',...lect,'K (m)','rho a (ohm.m)','Error (%)','Nota'];
   const rows=s.filas.map((f,i)=>{const k=Ks(s,f),p=rho(s,f);
     return [i+1,n(f.ab),n(f.mn),...(s.modo==='r'?[n(f.r)]:s.modo==='iv'?[n(f.i),n(f.dv1),n(f.dv2),n(f.sp)]:[]),k==null?'':n(k.toFixed(3)),p==null?'':n(p.toFixed(2)),(()=>{const e=errMed(s,f);return e?n(e.v.toFixed(1)):''})(),q((f.off?'[SIN USAR] ':'')+(f.nota||''))].join(';')});
-  const out=[`Sondeo;${q(s.nombre)}`,`Lugar;${q(s.lugar)}`,`Fecha;${q(s.fecha)}`,`Altitud;${n(s.alt)}`,`Posicion X;${n(s.x)}`,`Linea;${q(s.linea||'')}`,`Arreglo;${esSemi(s)?'Semi-Schlumberger':'Schlumberger'}`,...(tieneXY(s)?[`Latitud;${(+s.lat).toFixed(6)}`,`Longitud;${(+s.lon).toFixed(6)}`]:[]),...(esSemi(s)?[`Distancia B;${n(s.distB)}`]:[]),`Departamento;${q(s.depto||'')}`,`Municipio;${q(s.municipio||'')}`,`Tabla de materiales;${q(zonaDe(s).nombre)}`,`Notas;${q(s.notas)}`,'',head.join(';'),...rows];
+  const out=[`Sondeo;${q(s.nombre)}`,`Lugar;${q(s.lugar)}`,`Fecha;${q(s.fecha)}`,`Altitud;${n(s.alt)}`,`Posicion X;${n(s.x)}`,`Linea;${q(s.linea||'')}`,`Arreglo;${esSemi(s)?'Semi-Schlumberger':'Schlumberger'}`,...(tieneXY(s)?[`Latitud;${(+s.lat).toFixed(6)}`,`Longitud;${(+s.lon).toFixed(6)}`]:[]),...(esSemi(s)?[`Posicion B;${posB(s)}`,`Distancia B;${n(s.distB)}`,...(posB(s)==='medida'?[`Distancia B-P;${n(s.distBP)}`,`Distancia O-P;${n(num(s.distOP)||OP_DEF)}`]:[])]:[]),`Departamento;${q(s.depto||'')}`,`Municipio;${q(s.municipio||'')}`,`Tabla de materiales;${q(zonaDe(s).nombre)}`,`Notas;${q(s.notas)}`,'',head.join(';'),...rows];
   const M=s.modelo,d=datosInv(s);
   if(M&&d.length){const zs=espesores(M);out.push('',`Modelo de capas;RMS (%);${n(SEV.rms(d.map(x=>x.rho),SEV.forward(d,M)).toFixed(2))}`,'Capa;rho (ohm.m);h (m);d (m);Alt (m)');
     M.rho.forEach((r,i)=>out.push([i+1,n(r.toFixed(2)),i<M.h.length?n(M.h[i].toFixed(2)):'',i<M.h.length?n(zs[i].toFixed(2)):'',i<M.h.length?n(((num(s.alt)||0)-zs[i]).toFixed(2)):''].join(';')))}
@@ -2496,7 +2610,7 @@ const hayDatosPropios=()=>S.sondeos.some(s=>!s.ejemplo&&!s.demo&&!/San Fernando/
 function pendienteRespaldo(){const r=respInfo();return r.cambios&&hayDatosPropios()&&(!r.f||r.horas>=6)}
 function bannerRespaldo(){if(!pendienteRespaldo())return '';const r=respInfo();
   return `<div class="note warn" style="display:flex;flex-direction:column;gap:8px"><b>💾 Respaldo pendiente</b><span>Hay cambios sin respaldar (${respTexto(r)}). Tus datos viven solo en este navegador: si borras los datos de Chrome o cambias de celular, se pierden. Haz el respaldo y mándatelo por correo, Drive o WhatsApp.</span><button class="btn primary" data-a="respaldo">Respaldar ahora</button></div>`}
-const APP_VER='v26 (3-dic-2026)';
+const APP_VER='v27 (10-dic-2026)';
 function lineaRespaldo(){const r=respInfo();return `<div class="small muted">💾 ${respTexto(r).replace(/^./,c=>c.toUpperCase())}${r.cambios&&r.f?' · hay cambios nuevos':''}. · Versión de la app: ${APP_VER}</div>`}
 
 /* ---------- PDF propio (sin internet ni librerías) ---------- */
@@ -2749,7 +2863,7 @@ async function informePDF(s,prog=()=>{},opt={}){
   P.text(40,72,s.nombre,20,{bold:true});y=84;
   const dg=[['Lugar',s.lugar||'—'],['Fecha',s.fecha||'—'],['Altitud del sondeo',s.alt==null?'No indicada':fmt(num(s.alt),1)+' m s.n.m.'],['Posición en perfil (X)',s.x==null?'—':fmt(num(s.x),1)+' m'],['Coordenadas (WGS84)',tieneXY(s)?coordTexto(s)+(num(s.prec)?` (±${fmt(num(s.prec),0)} m)`:''):'No indicadas'],
     ['Departamento',s.depto||'No indicado'],['Municipio',s.municipio||'No indicado'],
-    ['Arreglo',esSemi(s)?`Semi-Schlumberger (B fijo a ${s.distB?fmtg(s.distB)+' m':'distancia no anotada'}; K doble)`:'Schlumberger (AB/2 variable, MN con empalmes)'],['Tipo de lectura',MODOS[s.modo]],['Notas',s.notas||'—']];
+    ['Arreglo',esSemi(s)?`Semi-Schlumberger (${descB(s)})`:'Schlumberger (AB/2 variable, MN con empalmes)'],['Tipo de lectura',MODOS[s.modo]],['Notas',s.notas||'—']];
   for(const [k,v] of dg){const ls=envolver(v,9,370);P.text(40,y+10,k,9,{color:GRIS});ls.forEach((l,i)=>P.text(175,y+10+i*12,l,9));y+=12*ls.length+2}
   y+=8;
   const abs=d.map(x=>x.ab),abmax=abs.length?Math.max(...abs):null,abmin=abs.length?Math.min(...abs):null;
@@ -2844,7 +2958,7 @@ async function informePDF(s,prog=()=>{},opt={}){
     {t:'rho a\n(Ohm·m)',w:s.modo==='iv'?54:60,f:f=>{const p=rho(s,f);return p==null?'':fmt(p,1)}},{t:'Obs.',w:0,al:'left',f:(f,i)=>[isEmpalme(s,i)?'empalme':'',f.nota||''].filter(Boolean).join(' · ')}];
   cl[cl.length-1].w=515-cl.slice(0,-1).reduce((a,c)=>a+c.w,0);cl[cl.length-1].max=Math.floor(cl[cl.length-1].w/4.2);
   tabla(cl,s.filas.map((f,i)=>cl.map(c=>c.f(f,i))),{zebra:true,marcar:k=>rho(s,s.filas[k])==null});
-  parrafo('K = pi·((AB/2)² − (MN/2)²) / MN.  rho a = K·R, o K·dV/I con dV en mV e I en mA (dV prom = promedio de |dV 1| y |dV 2|, lecturas con la polaridad invertida). Filas resaltadas: medidas incompletas.'+(typeof esSemi==='function'&&esSemi(s)?' En semi-Schlumberger (B lejano y fijo) K es el doble de este valor.':''),{sz:8,color:GRIS});
+  parrafo('K = pi·((AB/2)² − (MN/2)²) / MN.  rho a = K·R, o K·dV/I con dV en mV e I en mA (dV prom = promedio de |dV 1| y |dV 2|, lecturas con la polaridad invertida). Filas resaltadas: medidas incompletas.'+(typeof esSemi==='function'&&esSemi(s)?(posB(s)==='lejos'||!xyB(s)?' Semi-Schlumberger: la columna K ya trae el doble de esa fórmula (B tomado en el infinito).':' Semi-Schlumberger: la columna K ya viene calculada con la posición real de B (fórmula completa de 4 electrodos: K = 2π ÷ (1/AM − 1/AN − 1/BM + 1/BN)).'):''),{sz:8,color:GRIS});
 
   /* ---------- control de calidad ---------- */
   seccion('Control de calidad de los datos');

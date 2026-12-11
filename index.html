@@ -490,13 +490,13 @@ function formB(s){const p=posB({arreglo:'semi',posB:s.posB}),sem=esSemi(s);
   <label class="f">Semi-Schlumberger: ¿dónde quedó el electrodo B?<select id="edPosB">${Object.entries(POSB).map(([k,v])=>`<option value="${k}"${p===k?' selected':''}>${v}</option>`).join('')}</select></label>
   <label class="f"><span id="lbDistB">Distancia de B al centro O (m), en línea recta</span><input id="edDistB" inputmode="decimal" value="${fmtg(s.distB)}" placeholder="Ej: 150"></label>
   <div id="bMed" style="display:${p==='medida'?'flex':'none'};flex-direction:column;gap:10px">
-   <label class="f">Distancia de O a la estaca P (m), sobre la línea hacia A<input id="edDistOP" inputmode="decimal" value="${fmtg(s.distOP)}" placeholder="${OP_DEF}"></label>
+   <label class="f">Distancia de O a la estaca P (m), sobre la línea hacia A: mejor ${P_RECOM} m o más<input id="edDistOP" inputmode="decimal" value="${fmtg(s.distOP)}" placeholder="Ej: 60 (vacío = ${OP_DEF})"></label>
    <label class="f">Distancia de B a la estaca P (m), en línea recta<input id="edDistBP" inputmode="decimal" value="${fmtg(s.distBP)}" placeholder="Ej: 160"></label></div>
   <div id="bHint" class="small muted">${HINTB[p]}</div></div>`}
 const HINTB={lejos:'B tan lejos que no cuenta: al menos 10 veces la AB/2 más abierta. La app no corrige; solo te avisa si quedó cerca.',
-  escuadra:'B sobre la línea en ángulo recto que pasa por O (regla 3-4-5 o 6-8-10). M y N quedan a la misma distancia de B y B no cambia la lectura. Ponlo a 100 m o más para que un error pequeño en la escuadra no pese.',
+  escuadra:'B sobre la línea en ángulo recto que pasa por O (regla 6-8-10). M y N quedan a la misma distancia de B y B no cambia la lectura. Ponlo por lo menos a la distancia de la A más larga. Si quedó más cerca, mide también B–O y B–P y escoge "Otra dirección".',
   atras:'B sobre la misma línea, del lado contrario a A. La app corrige K con la distancia de B. Mide la distancia en línea recta, no por donde va el cable.',
-  medida:'B donde haya espacio, en cualquier dirección. Clava una estaca P sobre la línea, hacia A (por ejemplo a 20 m de O), y mide en línea recta B–O y B–P. Con esas distancias la app ubica B y corrige.'};
+  medida:'B donde haya espacio, en cualquier dirección. Clava una estaca P sobre la línea, hacia A, lejos de O (50 m o más), y mide en línea recta B–O y B–P con la cinta bien templada. Con esas distancias la app ubica B y corrige. Sirve también con B en escuadra: así la app corrige lo poco que se haya torcido.'};
 function verB(){const a=$('#edArreglo'),p=$('#edPosB'),bx=$('#bBox');if(!a||!p||!bx)return;
   bx.style.display=a.value==='semi'?'flex':'none';const v=p.value;
   $('#bMed').style.display=v==='medida'?'flex':'none';$('#bHint').textContent=HINTB[v]||'';
@@ -1181,12 +1181,22 @@ function pesoB(s,L,mn){if(!esSemi(s)||!(L>0&&mn>0))return null;let B=xyB(s);
 /** Para el modelo de capas: la geometría horizontal (sin alturas) de una medida del semi con B a distancia finita, o null. */
 function gInv(s,L,mn){if(!esSemi(s))return null;const B=xyB(s);if(!B)return null;const g=geoSemi(s,L,mn,0,0,B),k=kGeo(g);
   return k?{k,am:g.AM,an:g.AN,bm:g.BM,bn:g.BN}:null}
+/** v28: cuánto cambia K (%) en la medida (L, mn) si B–O o B–P quedaron medidas con 0,5 m de error. Solo para 'medida'.
+    Sirve para avisar cuando el triángulo B–O–P queda flaco (P muy cerca de O). */
+const ERR_CINTA=0.5,P_RECOM=50;
+function sensB(s,L,mn){if(posB(s)!=='medida'||!xyB(s)||!(L>0&&mn>0))return null;const k0=kGeo(geoSemi(s,L,mn));if(!k0)return null;let mx=0;
+  const q=num(s.distOP)||OP_DEF;
+  for(const [dD,dP] of [[ERR_CINTA,0],[-ERR_CINTA,0],[0,ERR_CINTA],[0,-ERR_CINTA]]){
+    // posición de B con las distancias movidas; si el triángulo se cierra (B casi en la línea), B queda sobre la línea
+    const D=num(s.distB)+dD,d2=num(s.distBP)+dP,x=Math.max(-D,Math.min(D,(D*D-d2*d2+q*q)/(2*q))),B={x,y:Math.sqrt(Math.max(D*D-x*x,0))};
+    const k=kGeo(geoSemi(s,L,mn,0,0,B));mx=Math.max(mx,k?Math.abs(k/k0-1)*100:100)}
+  return mx}
 /** Texto corto de dónde quedó B, para el informe y los archivos. */
 function descB(s){const p=posB(s),D=num(s.distB),d=D>0?fmtg(D)+' m':'distancia no anotada';
   if(p==='lejos')return`B fijo muy lejos (${d}), sin corrección; K doble`;
   if(p==='escuadra')return`B en escuadra (90°) a ${d}; K exacto`;
   if(p==='atras')return`B recto hacia atrás a ${d}; K exacto con la posición de B`;
-  return`B en otra dirección: B–O ${d}, B–P ${num(s.distBP)>0?fmtg(s.distBP)+' m':'—'}, O–P ${fmtg(num(s.distOP)||OP_DEF)} m; K exacto con la posición de B`}
+  return`B en otra dirección: B–O ${d}, B–P ${num(s.distBP)>0?fmtg(+num(s.distBP).toFixed(2))+' m':'—'}, O–P ${fmtg(num(s.distOP)||OP_DEF)} m; K exacto con la posición de B`}
 /** Alturas de A y B respecto al centro (m). Se escriben como altitud (m s.n.m.); M y N se toman a la altitud del centro del sondeo (la de las coordenadas). */
 /** Altura de A y B respecto al centro (m). Se acumulan los cambios anotados en cada medida (+ sube, − baja) desde la medida anterior; si una medida no tiene dato, A o B siguen donde estaban. Si hay altitud directa (m s.n.m.) y el sondeo tiene altitud, esa manda. */
 function zRel(s,f){let zA=0,zB=0,hay=false;
@@ -1215,8 +1225,9 @@ function avisoArreglo(s){if(!esSemi(s))return'';const L=maxAB(s),p=posB(s),D=num
     return w('info',`B a ${fmtg(D)} m, tomado como si estuviera en el infinito (K doble del Schlumberger). En la columna AB/2 va la distancia de A al centro.`)}
   if(p==='escuadra'){const B5={x:D*Math.sin(5*Math.PI/180),y:D*Math.cos(5*Math.PI/180)},e=L?pesoGeo(geoSemi(s,L,mnL,0,0,B5)):0;
     return w(e>5?'warn':'info',`B en escuadra a ${fmtg(D)} m: M y N quedan a la misma distancia de B y B no cambia la lectura. Si la escuadra quedó torcida 5°, la medida más larga cambiaría ${fmt(e,1)} %${e>5?': aleja B o revisa bien la escuadra':''}.`)}
-  const e=L?pesoB(s,L,mnL):0;
-  return w(e>30?'warn':'info',`${descB(s)}. En la medida más larga B pesa ${fmt(e,0)} % del voltaje; la app ya lo corrige en K y en el cálculo de capas.${e>30?' Es mucho: si el terreno cambia de lado a lado, la corrección pierde exactitud. Si puedes, aleja B.':''}`)}
+  const e=L?pesoB(s,L,mnL):0,se=L?sensB(s,L,mnL):null,q=num(s.distOP)||OP_DEF;
+  const tri=se==null?'':` Si B–O o B–P quedaron medidas con ${fmtg(ERR_CINTA)} m de error, la medida más larga cambiaría ${fmt(se,1)} %${se>3?`: <b>la posición de B pesa mucho en la lectura</b>. ${q<P_RECOM?`Pon P más lejos de O (${P_RECOM} m o más), m`:'M'}ide B–O y B–P con la cinta bien templada (que el error no pase de 20 cm) o aleja B.`:'.'}`;
+  return w(e>30||(se!=null&&se>3)?'warn':'info',`${descB(s)}. En la medida más larga B pesa ${fmt(e,0)} % del voltaje; la app ya lo corrige en K y en el cálculo de capas.${e>30?' Es mucho: si el terreno cambia de lado a lado, la corrección pierde exactitud. Si puedes, aleja B.':''}${tri}`)}
 
 /* ---- pozo de referencia junto al SEV ---- */
 const pozoVacio=()=>({nombre:'',dist:null,fecha:'',prof:null,nivel:null,ec:null,caudal:null,notas:'',capas:[]});
@@ -1330,9 +1341,9 @@ function vGuia(){
    <ol><li>Clava la estaca del <b>centro O</b> como siempre. M y N quedan en el centro, uno a cada lado.</li>
    <li>Solo se mueve <b>A</b>, siempre del mismo lado y en línea recta: a la distancia AB/2 que indica la app, medida desde la estaca del centro.</li>
    <li><b>B se deja fijo</b> durante todo el sondeo. Usa 2 o 3 varillas juntas y bien mojadas, porque B necesita muy buen contacto. Puedes ponerlo de una de estas formas (de la mejor a la peor):<ul>
-     <li><b>En escuadra (90°) con la línea</b>, sobre la recta que sale de O en ángulo recto. Así M y N quedan a la misma distancia de B y B no cambia la lectura. Saca la escuadra con la regla 3-4-5 (o 6-8-10, mejor): mide 6 m desde O sobre la línea, 8 m desde O hacia donde va B, y mueve esa cinta hasta que la diagonal entre las dos puntas dé 10 m. Luego alinea estacas mirando por las dos primeras hasta llegar a B. Ponlo a <b>100 m o más</b>: a 100 m, B no se puede salir más de unos 5 m de esa recta.</li>
+     <li><b>En escuadra (90°) con la línea</b>, sobre la recta que sale de O en ángulo recto. Así M y N quedan a la misma distancia de B y B no cambia la lectura. Saca la escuadra con la regla 3-4-5 (o 6-8-10, mejor): mide 6 m desde O sobre la línea, 8 m desde O hacia donde va B, y mueve esa cinta hasta que la diagonal entre las dos puntas dé 10 m. Luego alinea estacas mirando por las dos primeras hasta llegar a B. Ponlo por lo menos a la distancia de la <b>A más larga</b> (por ejemplo, A hasta 110 m → B a 100 m o más). Si no hay tanto espacio, mide también B–O y B–P y escoge "Otra dirección" (siguiente punto): así la app corrige lo poco que se haya torcido la escuadra.</li>
      <li><b>Recto hacia atrás</b>, en la misma línea pero del lado contrario a A. Es la dirección en que B más pesa: sin corrección, con B a 100 m y A a 80 m la lectura saldría como 64 % alta. Anota la distancia de B y la app lo corrige.</li>
-     <li><b>En otra dirección</b>, donde haya espacio (un lote, un potrero). Clava una estaca <b>P</b> sobre la línea, hacia A (por ejemplo a 20 m de O) y mide <b>en línea recta</b> con la cinta: B–O y B–P. Con esas dos distancias la app ubica B y corrige. No uses el GPS del celular para esto: su error es muy grande.</li>
+     <li><b>En otra dirección</b>, donde haya espacio (un lote, un potrero). Clava una estaca <b>P</b> sobre la línea, hacia A, <b>lejos de O: 50 m o más</b> (por ejemplo en la marca de 60 m de A), y mide <b>en línea recta</b> con la cinta bien templada: B–O y B–P. Con esas dos distancias la app ubica B y corrige. Si P queda cerca de O, el triángulo queda "flaco" y medio metro de error en la cinta cambia varias veces más la lectura; la app te avisa. No uses el GPS del celular para esto: su error es muy grande.</li>
      <li><b>Muy lejos</b> ("en el infinito"): a 10 veces la AB/2 más abierta o más. La app no corrige; solo avisa si quedó cerca.</li></ul></li>
    <li>En la app, al crear el sondeo (o en <b>Editar</b>) escoge el arreglo <b>Semi-Schlumberger</b>, escoge <b>dónde quedó B</b> y escribe sus distancias. La app calcula el <b>K exacto</b> con la posición de B (fórmula completa de 4 electrodos) y usa la misma geometría al calcular las capas.</li>
    <li>El cable de B puede ir por cualquier camino (por encima de una pared, rodeando una casa): lo que importa es dónde queda <b>clavado</b> B. Las distancias se miden siempre en línea recta.</li>
@@ -1468,9 +1479,15 @@ function vGuia(){
    <li>Solo se mueve <b>A</b>; M y N quedan en el centro O y <b>B se deja fijo</b>. En AB/2 anotas la distancia de A al centro.</li>
    <li><b>Qué es "B en el infinito":</b> la corriente sale por A y vuelve por B. M y N sienten el voltaje de los dos. La fórmula simple del semi-Schlumberger (K el doble del Schlumberger) solo cuenta A, porque supone a B tan lejos que no se siente. Si B está más cerca, M y N también lo sienten y esa fórmula da una ρa equivocada.</li>
    <li><b>En Editar</b> escoge el arreglo <b>Semi-Schlumberger</b> y dónde quedó B:<ul>
-     <li><b>En escuadra (90°)</b>: escribe la distancia B–O. Es la mejor posición: B no cambia la lectura. Ponlo a 100 m o más para que un error pequeño en la escuadra no pese (la app te dice cuánto cambiaría la lectura más larga si la escuadra quedó torcida 5°).</li>
+     <li><b>En escuadra (90°)</b>: escribe la distancia B–O. Es la mejor posición: B no cambia la lectura. La app te dice cuánto cambiaría la lectura más larga si la escuadra quedó torcida 5°. Distancia mínima de B para no pasar de 5 % de error en la lectura más larga:
+       <table class="datos"><tr><th>Escuadra torcida</th><th>B mínimo</th><th>Con A hasta 110 m</th></tr>
+       <tr><td>1°</td><td>0,6 × la A más larga</td><td>65 m</td></tr>
+       <tr><td>2°</td><td>0,85 × la A más larga</td><td>92 m</td></tr>
+       <tr><td>5°</td><td>1,3 × la A más larga</td><td>145 m</td></tr></table>
+       Regla práctica: B por lo menos a la distancia de la A más larga, con la escuadra bien hecha. El triángulo 6-8-10 queda muy exacto; el error sale al alinear las estacas hasta B: clávalas cada 20 m mirando por las dos primeras.</li>
      <li><b>Recto hacia atrás</b>: escribe la distancia B–O. La app corrige K.</li>
-     <li><b>Otra dirección</b>: escribe B–O, B–P y O–P (P es una estaca sobre la línea, hacia A; si no escribes O–P, la app toma 20 m). La app ubica B y corrige K.</li>
+     <li><b>Otra dirección</b>: escribe B–O, B–P y O–P (P es una estaca sobre la línea, hacia A; si no escribes O–P, la app toma 20 m). La app ubica B y corrige K. <b>Pon P lejos de O, a 50 m o más:</b> con P a 20 m y B a 120 m en diagonal, medio metro de error en la cinta cambia la lectura más larga como 2 %; con P a 60 m, menos de la mitad. La app te dice cuánto cambiaría y avisa si el triángulo B–O–P quedó flaco.</li>
+     <li><b>Truco:</b> aunque pongas B en escuadra, si mides también B–O y B–P y escoges "Otra dirección", la app corrige lo poco que se haya torcido la escuadra. Así B puede quedar más cerca (por ejemplo a 60 m con A hasta 110 m), siempre que midas con la cinta bien templada (error menor de 20 cm): la app te dice cuánto pesaría un error de medio metro.</li>
      <li><b>Muy lejos</b>: escribe la distancia aproximada. La app no corrige (K el doble) y te avisa cuánto podría salir alta la lectura si B quedó en la misma línea.</li></ul></li>
    <li><b>Qué tan lejos poner B</b> (error de la medida con A a 80 m, sin corrección):
      <table class="datos"><tr><th>B a</th><th>Recto atrás</th><th>Diagonal 45°</th><th>Escuadra torcida 5°</th></tr>
@@ -1494,7 +1511,12 @@ function vGuia(){
    <li><b>"Automático da capas absurdas"</b> (miles de Ω·m, error alto): la curva tiene puntos malos o efectos laterales. Revisa la curva y quita o repite los puntos sueltos.</li>
    <li><b>"Las dos polaridades no coinciden"</b>: contacto malo en M o N, o potencial natural cambiando. Moja los electrodos y repite.</li>
    <li><b>"No llega señal"</b>: algún cable suelto, o un electrodo sin contacto. Revisa la corriente: si es casi cero, el problema está en A o B.</li></ul>`),
-  CAP('nov','14. Novedades de esta versión',`<p><b>Versión v27 (10 de diciembre de 2026): semi-Schlumberger con B donde se pueda</b></p><ul>
+  CAP('nov','14. Novedades de esta versión',`<p><b>Versión v28 (11 de diciembre de 2026): estaca P lejos y aviso de triángulo flaco</b></p><ul>
+   <li>Con B en "Otra dirección", la app dice cuánto cambiaría la lectura más larga si B–O o B–P quedaron medidas con medio metro de error, y avisa si el triángulo B–O–P quedó flaco (pasa de 3 %).</li>
+   <li>Se recomienda la estaca <b>P a 50 m o más</b> de O (antes decía 20 m). Si dejas O–P vacío la app sigue tomando 20 m, así que los sondeos guardados no cambian.</li>
+   <li>En escuadra: tabla de la distancia mínima de B según qué tan precisa quedó la escuadra, y el truco de medir también B–O y B–P para que la app corrija lo que se torció (capítulo 11).</li>
+   <li>Lo mismo en la página del equipo y en la tabla de Excel.</li></ul>
+   <p><b>Versión v27 (10 de diciembre de 2026): semi-Schlumberger con B donde se pueda</b></p><ul>
    <li>En <b>Editar</b>, con el arreglo semi-Schlumberger, escoges <b>dónde quedó B</b>: muy lejos (como antes), en escuadra (90°), recto hacia atrás, u otra dirección midiendo B–O y B–P. Ver el capítulo 11.</li>
    <li>Con la posición de B, la app calcula el <b>K exacto</b> (fórmula completa de 4 electrodos) y el <b>cálculo de capas</b> usa la misma geometría. Ya no hace falta llevar B a 10 veces la AB/2.</li>
    <li>En cada medida y arriba de la lista sale <b>cuánto pesa B</b> y un aviso si conviene alejarlo o revisar la escuadra.</li>
@@ -2610,7 +2632,7 @@ const hayDatosPropios=()=>S.sondeos.some(s=>!s.ejemplo&&!s.demo&&!/San Fernando/
 function pendienteRespaldo(){const r=respInfo();return r.cambios&&hayDatosPropios()&&(!r.f||r.horas>=6)}
 function bannerRespaldo(){if(!pendienteRespaldo())return '';const r=respInfo();
   return `<div class="note warn" style="display:flex;flex-direction:column;gap:8px"><b>💾 Respaldo pendiente</b><span>Hay cambios sin respaldar (${respTexto(r)}). Tus datos viven solo en este navegador: si borras los datos de Chrome o cambias de celular, se pierden. Haz el respaldo y mándatelo por correo, Drive o WhatsApp.</span><button class="btn primary" data-a="respaldo">Respaldar ahora</button></div>`}
-const APP_VER='v27 (10-dic-2026)';
+const APP_VER='v28 (11-dic-2026)';
 function lineaRespaldo(){const r=respInfo();return `<div class="small muted">💾 ${respTexto(r).replace(/^./,c=>c.toUpperCase())}${r.cambios&&r.f?' · hay cambios nuevos':''}. · Versión de la app: ${APP_VER}</div>`}
 
 /* ---------- PDF propio (sin internet ni librerías) ---------- */
